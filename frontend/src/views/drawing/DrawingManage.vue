@@ -52,19 +52,11 @@
       @current-change="handleCurrentChange"
     >
       <el-table-column type="index" label="序号" width="55" align="center" :index="indexMethod" />
-      <el-table-column prop="materialCategory" label="类别编码" min-width="110" show-overflow-tooltip />
+      <el-table-column prop="materialCategory" label="物料类别" min-width="110" show-overflow-tooltip />
       <el-table-column prop="materialCode" label="物料编码" min-width="120" show-overflow-tooltip />
       <el-table-column prop="materialName" label="物料名称" min-width="150" show-overflow-tooltip />
       <el-table-column prop="specification" label="物料规格" min-width="160" show-overflow-tooltip />
       <el-table-column prop="drawingNo" label="图号" min-width="140" show-overflow-tooltip />
-      <el-table-column label="物料类别" min-width="150" show-overflow-tooltip>
-        <template #default="{ row }">
-          <span v-if="row.materialCategoryName || row.materialCategory">
-            {{ row.materialCategoryName || '-' }}<span v-if="row.materialCategory" style="color:#909399"> ({{ row.materialCategory }})</span>
-          </span>
-          <span v-else>-</span>
-        </template>
-      </el-table-column>
       <el-table-column label="来源" width="80" align="center">
         <template #default="{ row }">
           <el-tag :type="row.source === 'ERP' ? 'success' : 'info'" size="small" effect="plain">
