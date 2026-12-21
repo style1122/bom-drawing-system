@@ -1,13 +1,15 @@
 # =============================================================================
 # BOM 图纸管理系统 —— Spring Boot 配置文件
 # 部署于 Windows Server 2019 + SQL Server 2019
-# 说明：密钥类配置一律使用 ${ENV_VAR} 占位，并保留本地开发默认值；
-#       生产环境必须通过环境变量覆盖（JDBC_PASSWORD / ERP_APPSECRET 等）。
+# 说明：本文件为「默认配置」，明文可读，编译进 jar。
+#       部署时把 application.yml（明文，含密钥）与 jar 放同一目录，
+#       Spring Boot 会自动优先加载外部文件并按属性覆盖本文件的同名项。
+#       外部配置文件已在 .gitignore 中忽略，不进入版本库（见 DEPLOY.md 第 5 节）。
 # =============================================================================
 
 server:
   # 后端服务端口（nginx 反向代理 /api 到该端口）
-  port: ${SERVER_PORT:8080}
+  port: 8080
   servlet:
     context-path: /
 
@@ -31,10 +33,10 @@ spring:
   datasource:
     druid:
       driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
-      # 密钥类配置无本地默认值，生产/本地均须通过环境变量注入（见 DEPLOY.md）
-      url: ${JDBC_URL}
-      username: ${JDBC_USERNAME}
-      password: ${JDBC_PASSWORD}
+      # 默认开发配置；密钥由 jar 同目录的 application.yml 覆盖
+      url: jdbc:sqlserver://localhost:1433;databaseName=BOM_DB;encrypt=false;trustServerCertificate=true;sendStringParametersAsUnicode=true
+      username: sa
+      password: ""
       initial-size: 5
       min-idle: 5
       max-active: 20
@@ -72,10 +74,10 @@ mybatis-plus:
 # 密钥 appsecret 通过环境变量 ERP_APPSECRET 覆盖
 # =============================================================================
 erp:
-  # 生产 ESB 地址 10.1.1.10:860；密钥类无本地默认值，须环境变量注入
-  base-url: ${ERP_BASE_URL}
-  appid: ${ERP_APPID}
-  appsecret: ${ERP_APPSECRET}
+  # 生产 ESB 地址；appid/appsecret 由 jar 同目录的 application.yml 覆盖
+  base-url: http://10.1.1.10:860
+  appid: ""
+  appsecret: ""
   # 功能编号：按 2026-12-21 最新接口文档改为 MaterialData（原 Mat01）
   progid: MaterialData
   language: zh-CHS

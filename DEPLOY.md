@@ -18,7 +18,7 @@
 
 - 后端只提供 `/api/**` 接口；前端页面与静态资源由 nginx 直接返回。
 - 后端注册为 Windows 服务（WinSW），开机自启、崩溃自动重启。
-- 所有密钥（数据库密码、ERP 密钥）通过**环境变量**注入，不落明文。
+- 密钥放在 jar 同目录的**明文 `application.yml`**（已 gitignore，不进版本库），无需环境变量注入；改配置重启服务即生效。
 
 ---
 
@@ -85,38 +85,32 @@ cd frontend && npm install && npm run build
 
 ---
 
-## 5. 配置密钥（环境变量）
+## 5. 配置（jar 同目录明文 application.yml）
 
-`application.yml` 中数据库与 ERP 密钥**全部使用 `${ENV_VAR}` 纯占位，无本地默认值**。
-**无论本地还是生产，启动前必须注入以下全部环境变量**，否则 Spring Boot 因占位符无法解析而启动失败。
+配置采用**明文配置文件**，不使用环境变量注入：部署包 = `bom-drawing-system.jar` + 同目录 `application.yml`，
+拷到任何机器改改 yml 即可运行，可读性与可移植性最好。
 
-在服务器上设置 **系统环境变量**（控制面板 → 系统 → 高级 → 环境变量 → 系统变量）：
+- 源码 `backend/src/main/resources/application.yml` 编译进 jar，提供**默认明文配置**（密码/密钥留空），可入库、可读。
+- 部署时在 jar **同目录**放 `application.yml`，Spring Boot 自动优先加载外部文件，按属性覆盖 jar 内同名项，**无需重新打包**。
+- 外部 `application.yml` 含真实密钥，已在 `.gitignore` 中忽略（`deploy/windows/application.yml`），**绝不入库**。
+- 模板 `deploy/windows/application.example.yml` 不含真实密钥，可入库。
 
-| 变量名 | 说明 | 示例值 |
-|--------|------|----------------|
-| `JDBC_URL` | SQL Server 连接串 | `jdbc:sqlserver://localhost:1433;databaseName=BOM_DB;encrypt=false;trustServerCertificate=true;sendStringParametersAsUnicode=true` |
-| `JDBC_USERNAME` | 数据库账号 | `sa` |
-| `JDBC_PASSWORD` | 数据库密码 | （由 DBA 提供，勿写入文档/代码） |
-| `SERVER_PORT` | 后端监听端口 | `8080` |
-| `ERP_BASE_URL` | 正航 ESB 地址 | `http://10.1.1.10:860`（生产 10.1.1.10） |
-| `ERP_APPID` | ERP 应用 ID | （由正航提供，勿写入文档/代码） |
-| `ERP_APPSECRET` | ERP 密钥 | （由正航提供，勿写入文档/代码） |
+**部署步骤**：把 `application.example.yml` 复制为 `application.yml`，与 jar 放同一目录，填真实值：
 
-> WinSW 启动的 Java 进程会**继承系统环境变量**，因此配置在系统变量中即可被服务读取。
-> 用管理员命令行一次性设置（**注意 `setx` 写入后需重开窗口才生效，且已运行的服务必须重启**）：
-> ```bat
-> setx /M JDBC_URL "jdbc:sqlserver://localhost:1433;databaseName=BOM_DB;encrypt=false;trustServerCertificate=true;sendStringParametersAsUnicode=true"
-> setx /M JDBC_USERNAME "sa"
-> setx /M JDBC_PASSWORD "<由DBA提供>"
-> setx /M ERP_BASE_URL "http://10.1.1.10:860"
-> setx /M ERP_APPID "<由正航提供>"
-> setx /M ERP_APPSECRET "<由正航提供>"
-> setx /M SERVER_PORT "8080"
-> ```
-> 本地命令行调试时，可用 `java -jar ... --JDBC_PASSWORD=xxx --ERP_APPID=xxx --ERP_APPSECRET=xxx ...` 临时覆盖，但这些值不要提交到版本库。
-> 也可复制 `deploy/windows/env.example.bat` 为 `env.bat` 填值后运行 `start.bat`（脚本会预检 6 个变量，缺失时直接给出明确提示）；`env.bat` 已被 `.gitignore` 忽略。
+| 配置项 | 说明 | 值 |
+|--------|------|-----|
+| `spring.datasource.druid.url` | SQL Server 连接串 | `jdbc:sqlserver://localhost:1433;databaseName=BOM_DB;encrypt=false;trustServerCertificate=true;sendStringParametersAsUnicode=true` |
+| `spring.datasource.druid.username` | 数据库账号 | `sa` |
+| `spring.datasource.druid.password` | 数据库密码 | （由 DBA 提供） |
+| `erp.base-url` | 正航 ESB 地址 | `http://10.1.1.10:860` |
+| `erp.appid` | ERP 应用 ID | （由正航提供） |
+| `erp.appsecret` | ERP 密钥 | （由正航提供） |
+
+> `start.bat` 与 `install-service.bat` 启动/安装前会预检同目录 `application.yml` 是否存在，缺失时给出明确提示。
+> 改配置后**重启服务**即生效（服务进程启动时读取外部配置文件）。
+> 端口、连接池、progid、订阅开关等其余配置用 jar 内默认值即可；如需覆盖，在同一 yml 里加对应项。
 >
-> ⚠️ **未注入任一变量的典型报错**：`java.sql.SQLException: connect error, url ${JDBC_URL}`——Druid 拿到的连接串是占位符字面量。此时不要改 `application.yml` 去回填默认值（会破坏密钥不落盘约定），只需按上表补齐环境变量。
+> ⚠️ **若外部 `application.yml` 缺失**，jar 内默认密码为空，启动会报 SQL Server 登录失败——把配置文件补齐即可，不要改源码回填密钥。
 > 2026-12-21 起 ERP 生产环境切换至 10.1.1.10:860，功能编号 `progid=MaterialData`（不再是 Mat01）。
 > 订阅同步已关闭（物料只走「物料类别配置 → 按类别同步」），无需配置 ERP 订阅回调地址。
 
@@ -198,7 +192,7 @@ C:\apps\
 - **日志编码（两路不同，有意为之）**：`CONSOLE` appender 输出 **GBK**，匹配中文 Windows `cmd` 代码页 cp936——命令行窗口与 WinSW 捕获的 `bom-drawing-system.out.log` 用记事本直接打开即中文正常；`FILE` appender（`logs/bom-system.log`）保持 **UTF-8**，用 **VS Code / Notepad++ / 现代记事本**打开即正常。若希望命令行窗口也走 UTF-8，改用 `start.bat`（内置 `chcp 65001`）或 Windows Terminal，并将 `backend/src/main/resources/logback-spring.xml` 的 CONSOLE charset 改回 UTF-8 即可。
 
 ### 端口冲突
-- 若 8080 被占用：设置系统环境变量 `SERVER_PORT=8090`（或改 `application.yml` 的 `server.port`），并同步修改 nginx `proxy_pass` 的端口。
+- 若 8080 被占用：在 jar 同目录 `application.yml` 里加 `server.port: 8090`（无需重新打包），并同步修改 nginx `proxy_pass` 的端口，然后重启服务。
 - nginx 80 被占用：见第 7 步。
 
 ### 常见错误
@@ -208,8 +202,9 @@ C:\apps\
 | 连接 SQL Server 报 TLS / 加密错误 | 开发用 `encrypt=false;trustServerCertificate=true`；生产启用 TLS 时改 `encrypt=true` 并配置证书/信任。 |
 | API 返回 401 | 未携带/已失效 token；登录、注册、公开分享、下载、ERP 订阅接口已放行。 |
 | API 返回 403 | 写操作需 `ADMIN`/`ENGINEER` 角色（见 RoleInterceptor 映射）。 |
-| 服务启动即退出 | 查 `bom-drawing-system.out.log`：多为 `java` 未在 PATH、或 `JDBC_PASSWORD` 等系统环境变量未设置。 |
-| 启动报 `java.sql.SQLException: connect error, url ${JDBC_URL}` | **环境变量未注入**，Druid 拿到的是占位符字面量而非真实连接串。6 个变量全部必填、无默认值。用 `setx /M` 设系统变量后**重开命令行窗口 / 重启服务**；调试用可复制 `env.example.bat` 为 `env.bat` 后跑 `start.bat`（内置预检）。详见第 5 节与 13.3。 |
+| 服务启动即退出 | 查 `bom-drawing-system.out.log`：多为 `java` 未在 PATH、或 jar 同目录缺 `application.yml`（密钥为空导致登录失败）。 |
+| SQL Server 登录失败 / 密码为空 | jar 同目录缺 `application.yml`（源码默认值密码为空）。复制 `application.example.yml` 为 `application.yml` 填真实值后重启；脚本已内置预检。 |
+| 启动报 `connect error, url ${JDBC_URL}` | 旧版本（纯 `${ENV_VAR}` 占位、未注入环境变量）的报错。当前版本已改为 jar 同目录明文配置，不应再出现；若出现说明跑的是旧 jar，请替换为最新构建产物。 |
 | 前端页面白屏/刷新 404 | 确认 nginx `location /` 有 `try_files $uri $uri/ /index.html;`（SPA 路由兜底）。 |
 
 ### 升级流程
@@ -227,7 +222,7 @@ C:\apps\
   数据源/MyBatis-Plus/拦截器/上传限制/日志 全部改为 `application.yml` + Java 配置（`BomDrawingSystemApplication`、`WebMvcConfig`、`MybatisPlusConfig`）。
 - 8 个实体加 `@TableName/@TableId/@TableField` 注解；7 个 Mapper 接口继承 `BaseMapper<T>`（原有 XML Mapper 语句保留，与 BaseMapper 共用）。
 - 兼容 XML Mapper 中的物理分页/联表 SQL；MyBatis-Plus 分页拦截器为 `BaseMapper`/`QueryWrapper` 分页提供支撑。
-- 密钥一律 `${ENV_VAR}` 占位，生产通过系统环境变量注入。
+- 配置走 `application.yml` 明文：jar 内为默认配置（密钥留空），部署时 jar 同目录 `application.yml` 覆盖；不使用环境变量注入。
 
 ---
 
@@ -359,17 +354,20 @@ sqlcmd -S localhost -E -d BOM_DB -I -i 09_category_config_unique.sql
 > 07 脚本删除 `material.erp_have_drawing` 列——新规则以「ERP 图号 PictureNumber 非空」代表有图纸。
 > 08 脚本建类别配置表；09 脚本给 `category_id` 加唯一索引并清理历史重复行。
 
-### 13.2 环境变量（系统变量，全部必填，无默认值）
+### 13.2 部署配置（jar 同目录 application.yml，无环境变量）
 
-| 变量 | 生产值 |
-|------|--------|
-| `JDBC_URL` | `jdbc:sqlserver://localhost:1433;databaseName=BOM_DB;encrypt=false;trustServerCertificate=true;sendStringParametersAsUnicode=true` |
-| `JDBC_USERNAME` | `sa` |
-| `JDBC_PASSWORD` | （DBA 提供） |
-| `ERP_BASE_URL` | `http://10.1.1.10:860` |
-| `ERP_APPID` | （正航提供，生产新值） |
-| `ERP_APPSECRET` | （正航提供，生产新值） |
-| `SERVER_PORT` | `8080` |
+复制 `deploy/windows/application.example.yml` 为 `application.yml`，与 jar 放同一目录，填真实值：
+
+| 配置项 | 生产值 |
+|--------|--------|
+| `spring.datasource.druid.url` | `jdbc:sqlserver://localhost:1433;databaseName=BOM_DB;encrypt=false;trustServerCertificate=true;sendStringParametersAsUnicode=true` |
+| `spring.datasource.druid.username` | `sa` |
+| `spring.datasource.druid.password` | （DBA 提供） |
+| `erp.base-url` | `http://10.1.1.10:860` |
+| `erp.appid` | （正航提供，生产新值） |
+| `erp.appsecret` | （正航提供，生产新值） |
+
+> `application.yml` 已被 gitignore，不进版本库；改配置后重启服务生效，无需重新打包。详见第 5 节。
 
 ### 13.3 物料同步规则（重要：订阅通道已关闭）
 
@@ -386,7 +384,7 @@ sqlcmd -S localhost -E -d BOM_DB -I -i 09_category_config_unique.sql
 
 ### 13.4 验证清单
 
-1. 启动日志无 `Could not resolve placeholder`（环境变量齐全）。
+1. jar 同目录存在 `application.yml`（真实密钥已填），启动日志无数据源/登录失败。
 2. 启动日志**不再**出现 `ERP 认证成功` / `订阅同步` 相关轮询日志（订阅已关闭）；`GET /api/erp/subscribe/status` 返回 `enabled=false`。
 3. `material` 表抽样：`drawing_no`（图号）、`material_category_name` 有 ERP 同步值。
 4. 上传图纸文件名按图号能匹配到物料（验证 PictureNumber → drawing_no 生效）。

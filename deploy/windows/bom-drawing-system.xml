@@ -15,11 +15,10 @@
   1. 从 https://github.com/winsw/winsw/releases 下载 WinSW-x64.exe，
      重命名为 bom-drawing-system.exe 与本文件放在同一目录（即 %BASE%）。
   2. 将构建产物 bom-drawing-system.jar 也放在该目录。
-  3. WinSW 会继承 Windows“系统环境变量”中设置的全部 6 个值（见部署文档第 5 节）：
-     JDBC_URL / JDBC_USERNAME / JDBC_PASSWORD / ERP_BASE_URL / ERP_APPID / ERP_APPSECRET。
-     未配置时 Druid 拿到字面量 ${JDBC_URL}，启动报
-     java.sql.SQLException: connect error, url ${JDBC_URL}。
-     注意：服务进程在启动时快照环境变量，修改/新增系统变量后必须重启服务才生效。
-  4. 执行 install-service.bat 注册服务（内含环境变量预检），
+  3. 配置全部放在本目录的 application.yml（明文，含密钥，已 gitignore）：
+     把 application.example.yml 复制为 application.yml 并填真实值即可。
+     Spring Boot 启动时会优先加载 jar 同目录的该文件，按属性覆盖 jar 内默认值，
+     无需环境变量、无需重新打包。注意改配置后需重启服务才生效。
+  4. 执行 install-service.bat 注册服务（内含配置文件预检），
      services.msc 中启动“BOM Drawing System”。
 -->
