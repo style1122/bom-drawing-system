@@ -12,3 +12,7 @@ frontend/dist/
 *.jar
 *.war
 *.iml
+
+# ---- 本地备份（含完整业务数据与密钥，绝不入库）----
+*.bak
+backup/
