@@ -87,22 +87,38 @@ cd frontend && npm install && npm run build
 
 ## 5. 配置密钥（环境变量）
 
-`application.yml` 中数据库与 ERP 密钥均使用 `${ENV_VAR}` 占位，并保留**本地开发默认值**。
-**生产服务器必须通过环境变量覆盖敏感项**（尤其是 `JDBC_PASSWORD`、`ERP_APPSECRET`）。
+`application.yml` 中数据库与 ERP 密钥**全部使用 `${ENV_VAR}` 纯占位，无本地默认值**。
+**无论本地还是生产，启动前必须注入以下全部环境变量**，否则 Spring Boot 因占位符无法解析而启动失败。
 
 在服务器上设置 **系统环境变量**（控制面板 → 系统 → 高级 → 环境变量 → 系统变量）：
 
-| 变量名 | 说明 | 默认值（开发） |
+| 变量名 | 说明 | 示例值 |
 |--------|------|----------------|
 | `JDBC_URL` | SQL Server 连接串 | `jdbc:sqlserver://localhost:1433;databaseName=BOM_DB;encrypt=false;trustServerCertificate=true;sendStringParametersAsUnicode=true` |
 | `JDBC_USERNAME` | 数据库账号 | `sa` |
-| `JDBC_PASSWORD` | 数据库密码 | `Sync@2026`（**生产务必修改**） |
+| `JDBC_PASSWORD` | 数据库密码 | （由 DBA 提供，勿写入文档/代码） |
 | `SERVER_PORT` | 后端监听端口 | `8080` |
-| `ERP_BASE_URL` | 正航 ESB 地址 | `http://10.1.1.15:860` |
-| `ERP_APPID` | ERP 应用 ID | 见 application.yml |
-| `ERP_APPSECRET` | ERP 密钥 | 见 application.yml（**生产务必修改**） |
+| `ERP_BASE_URL` | 正航 ESB 地址 | `http://10.1.1.10:860`（生产 10.1.1.10） |
+| `ERP_APPID` | ERP 应用 ID | （由正航提供，勿写入文档/代码） |
+| `ERP_APPSECRET` | ERP 密钥 | （由正航提供，勿写入文档/代码） |
 
 > WinSW 启动的 Java 进程会**继承系统环境变量**，因此配置在系统变量中即可被服务读取。
+> 用管理员命令行一次性设置（**注意 `setx` 写入后需重开窗口才生效，且已运行的服务必须重启**）：
+> ```bat
+> setx /M JDBC_URL "jdbc:sqlserver://localhost:1433;databaseName=BOM_DB;encrypt=false;trustServerCertificate=true;sendStringParametersAsUnicode=true"
+> setx /M JDBC_USERNAME "sa"
+> setx /M JDBC_PASSWORD "<由DBA提供>"
+> setx /M ERP_BASE_URL "http://10.1.1.10:860"
+> setx /M ERP_APPID "<由正航提供>"
+> setx /M ERP_APPSECRET "<由正航提供>"
+> setx /M SERVER_PORT "8080"
+> ```
+> 本地命令行调试时，可用 `java -jar ... --JDBC_PASSWORD=xxx --ERP_APPID=xxx --ERP_APPSECRET=xxx ...` 临时覆盖，但这些值不要提交到版本库。
+> 也可复制 `deploy/windows/env.example.bat` 为 `env.bat` 填值后运行 `start.bat`（脚本会预检 6 个变量，缺失时直接给出明确提示）；`env.bat` 已被 `.gitignore` 忽略。
+>
+> ⚠️ **未注入任一变量的典型报错**：`java.sql.SQLException: connect error, url ${JDBC_URL}`——Druid 拿到的连接串是占位符字面量。此时不要改 `application.yml` 去回填默认值（会破坏密钥不落盘约定），只需按上表补齐环境变量。
+> 2026-12-21 起 ERP 生产环境切换至 10.1.1.10:860，功能编号 `progid=MaterialData`（不再是 Mat01）。
+> 订阅同步已关闭（物料只走「物料类别配置 → 按类别同步」），无需配置 ERP 订阅回调地址。
 
 ---
 
@@ -193,6 +209,7 @@ C:\apps\
 | API 返回 401 | 未携带/已失效 token；登录、注册、公开分享、下载、ERP 订阅接口已放行。 |
 | API 返回 403 | 写操作需 `ADMIN`/`ENGINEER` 角色（见 RoleInterceptor 映射）。 |
 | 服务启动即退出 | 查 `bom-drawing-system.out.log`：多为 `java` 未在 PATH、或 `JDBC_PASSWORD` 等系统环境变量未设置。 |
+| 启动报 `java.sql.SQLException: connect error, url ${JDBC_URL}` | **环境变量未注入**，Druid 拿到的是占位符字面量而非真实连接串。6 个变量全部必填、无默认值。用 `setx /M` 设系统变量后**重开命令行窗口 / 重启服务**；调试用可复制 `env.example.bat` 为 `env.bat` 后跑 `start.bat`（内置预检）。详见第 5 节与 13.3。 |
 | 前端页面白屏/刷新 404 | 确认 nginx `location /` 有 `try_files $uri $uri/ /index.html;`（SPA 路由兜底）。 |
 
 ### 升级流程
@@ -303,7 +320,7 @@ SELECT * FROM erp_sync_cursor WHERE cursor_key LIKE 'material.MA01.%';
   `ERP订阅轮询在 240s 内未结束，强制终止本轮（ERP 接口可能卡死），等待下次调度`，且下一轮仍会尝试
   → 表明调度线程不再被长期占用（修复生效）。
 - **仍静默失效**：若连续 10+ 分钟无任何 `scheduling-1` / `ERP订阅同步完成` 日志，说明仍有阻塞，
-  需查 ERP `10.1.1.15:860` 连通性与 `ErpApiClient` 的 `connect-timeout`(10s) / `read-timeout`(120s)。
+  需查 ERP `10.1.1.10:860` 连通性与 `ErpApiClient` 的 `connect-timeout`(10s) / `read-timeout`(120s)。
 
 ### 12.5 相关配置项
 
@@ -313,5 +330,71 @@ SELECT * FROM erp_sync_cursor WHERE cursor_key LIKE 'material.MA01.%';
 | `erp.subscribe.poll.enabled` | `true` | 5 分钟兜底轮询开关 |
 | `erp.subscribe.poll.interval-ms` | `300000` | 轮询间隔（毫秒） |
 | `erp.subscribe.poll.timeout-sec` | `240` | 单轮硬超时（`82f56a8` 新增；ERP 卡死时保护调度线程） |
-| `erp.subscribe.sscrid` | `MA01` | 订阅号，须与 ERP 侧一致 |
+| `erp.subscribe.sscrid` | `1000` | 订阅号（2026-12-21 起由 MA01 改为 1000），须与 ERP 侧一致 |
 | `erp.subscribe.secret` | （空） | 回调密钥；非空时 ERP 须带 `X-Subscribe-Secret` 头 |
+
+---
+
+## 13. 生产环境切换与 ERP 接口升级（2026-12-21 上线必做）
+
+本次切换：部署机 → `10.1.1.10`；ERP ESB → `10.1.1.10:860`；功能编号 `Mat01` → `MaterialData`；
+并按最新接口文档补齐物料图号/名称类字段。**物料同步规则改为「只同步管理员配置的物料类别」，
+订阅轮询/回调全量通道已关闭**（详见 13.3）。
+
+### 13.1 数据库升级（在 10.1.1.10 的 BOM_DB 执行）
+
+```sql
+-- 幂等脚本：新增物料类型名称/类别名称/单位名称列，并清理旧订阅号游标
+sqlcmd -S localhost -E -d BOM_DB -I -i 06_material_erp_extended_fields.sql
+-- 移除冗余的 ERP 图纸标记列（业务规则：图号非空即代表有图纸）
+sqlcmd -S localhost -E -d BOM_DB -I -i 07_drop_erp_have_drawing.sql
+-- 新增物料类别同步配置表（管理员配置要同步的 ERP 物料类别，可配多个）
+sqlcmd -S localhost -E -d BOM_DB -I -i 08_material_category_config.sql
+-- 给类别配置表的 category_id 加唯一索引（防重复配置；由单类别升级为多类别时执行）
+sqlcmd -S localhost -E -d BOM_DB -I -i 09_category_config_unique.sql
+```
+> 06 脚本会在 `material` 表新增 `material_type_name` / `material_category_name` / `unit_name` 三列，
+> 并 `DELETE FROM erp_sync_cursor WHERE cursor_key LIKE 'material.MA01.%'`。**这三列必须存在，否则按类别同步会因
+> `列名 'material_type_name' 无效` 100% 失败（真实类别测试已验证）。**
+> 07 脚本删除 `material.erp_have_drawing` 列——新规则以「ERP 图号 PictureNumber 非空」代表有图纸。
+> 08 脚本建类别配置表；09 脚本给 `category_id` 加唯一索引并清理历史重复行。
+
+### 13.2 环境变量（系统变量，全部必填，无默认值）
+
+| 变量 | 生产值 |
+|------|--------|
+| `JDBC_URL` | `jdbc:sqlserver://localhost:1433;databaseName=BOM_DB;encrypt=false;trustServerCertificate=true;sendStringParametersAsUnicode=true` |
+| `JDBC_USERNAME` | `sa` |
+| `JDBC_PASSWORD` | （DBA 提供） |
+| `ERP_BASE_URL` | `http://10.1.1.10:860` |
+| `ERP_APPID` | （正航提供，生产新值） |
+| `ERP_APPSECRET` | （正航提供，生产新值） |
+| `SERVER_PORT` | `8080` |
+
+### 13.3 物料同步规则（重要：订阅通道已关闭）
+
+**本系统只同步管理员配置的物料类别，不同步 ERP 全库物料。** 因此：
+
+- `application.yml` 中 `erp.subscribe.enabled=false`、`erp.subscribe.poll.enabled=false`（Java 侧默认值同样为 false）。
+- 定时任务 `scheduledPull` 和回调接口 `/api/erp/subscribe/material` 均已停用，不会再触发 `sscrquery` 全量拉取。
+- **ERP 侧无需配置订阅回调地址**（配了也会被本系统拒绝，提示「订阅同步未启用」）。
+- 物料进入本系统的唯一方式：管理员在「物料类别配置」新增类别 → 保存后自动按 `MaterialCategoryId = '类别代码'` 拉取该类别全部物料。
+- ERP 后续新增物料：若属于已配置类别，在配置页点「重新同步」或图纸页点「ERP物料同步」；若是新类别，新增该类别配置即可自动拉取。
+
+> 背景：`sscrquery` 接口无类别过滤，无游标时从 `init-timestamp`（2018-01-01）全量重拉。
+> 真实类别测试时订阅轮询曾在 1 分钟内灌入 18000+ 条全库物料，与「只同步已配置类别」冲突，故彻底关闭。
+
+### 13.4 验证清单
+
+1. 启动日志无 `Could not resolve placeholder`（环境变量齐全）。
+2. 启动日志**不再**出现 `ERP 认证成功` / `订阅同步` 相关轮询日志（订阅已关闭）；`GET /api/erp/subscribe/status` 返回 `enabled=false`。
+3. `material` 表抽样：`drawing_no`（图号）、`material_category_name` 有 ERP 同步值。
+4. 上传图纸文件名按图号能匹配到物料（验证 PictureNumber → drawing_no 生效）。
+5. 上传图纸后观察上传结果弹窗提示「ERP图号回写成功 N 个」；到 ERP 核对对应物料 `PictureNumber`（图号）已写入最新图纸文件名。
+6. 物料列表不再显示「ERP图纸标记」列；选中物料点「回写图号到ERP」可手动重推。
+7. `material` 表确认 `erp_have_drawing` 列已删除（07 脚本）；`material_category_config` 表已创建（08 脚本）且 `category_id` 有唯一索引（09 脚本）。
+8. 管理员登录 →「物料类别配置」新增类别（如 `10090600`/激光丝杠）保存，提示「类别已保存，物料同步完成：拉取 31 条…」，`material` 表出现该类别物料。
+9. 再新增第二个类别，两个类别物料都在；重复添加同一类别代码只更新不重复插入（唯一约束生效）。
+10. 单个类别「重新同步」只影响该类别；「删除」类别后配置列表移除，已同步物料保留。
+11. 图纸管理页「ERP物料同步」按钮一次性同步全部已配置类别；未配置时提示先去配置。
+12. **关键**：等待 5 分钟以上，`material` 表行数不应无端增长（确认订阅轮询确实关闭，无全量灌库）。

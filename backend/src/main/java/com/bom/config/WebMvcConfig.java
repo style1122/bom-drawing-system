@@ -66,6 +66,8 @@ public class WebMvcConfig implements WebMvcConfigurer {
                         "/api/user/list",
                         "/api/user/disable/**",
                         "/api/user/reset-password/**",
-                        "/api/user/pending");
+                        "/api/user/pending",
+                        "/api/category-config",
+                        "/api/category-config/**");
     }
 }

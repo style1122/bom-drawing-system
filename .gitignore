@@ -12,3 +12,7 @@ frontend/dist/
 *.jar
 *.war
 *.iml
+
+# ---- 启动环境变量文件（含密钥，绝不入库；用 env.example.bat 作模板）----
+env.bat
+deploy/windows/env.bat

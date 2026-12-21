@@ -35,7 +35,6 @@ CREATE TABLE material (
     material_category NVARCHAR(32),
     validity_from_date DATE,
     validity_to_date   DATE,
-    erp_have_drawing   TINYINT,
     weight          DECIMAL(18,6),
     material_attr   NVARCHAR(128),
     source          NVARCHAR(32) DEFAULT 'MANUAL',

@@ -15,7 +15,11 @@
   1. 从 https://github.com/winsw/winsw/releases 下载 WinSW-x64.exe，
      重命名为 bom-drawing-system.exe 与本文件放在同一目录（即 %BASE%）。
   2. 将构建产物 bom-drawing-system.jar 也放在该目录。
-  3. WinSW 会继承 Windows“系统环境变量”中设置的
-     JDBC_PASSWORD / ERP_APPSECRET / JDBC_URL 等值（见部署文档）。
-  4. 执行 install-service.bat 注册服务，services.msc 中启动“BOM Drawing System”。
+  3. WinSW 会继承 Windows“系统环境变量”中设置的全部 6 个值（见部署文档第 5 节）：
+     JDBC_URL / JDBC_USERNAME / JDBC_PASSWORD / ERP_BASE_URL / ERP_APPID / ERP_APPSECRET。
+     未配置时 Druid 拿到字面量 ${JDBC_URL}，启动报
+     java.sql.SQLException: connect error, url ${JDBC_URL}。
+     注意：服务进程在启动时快照环境变量，修改/新增系统变量后必须重启服务才生效。
+  4. 执行 install-service.bat 注册服务（内含环境变量预检），
+     services.msc 中启动“BOM Drawing System”。
 -->

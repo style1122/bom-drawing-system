@@ -21,7 +21,7 @@
             :loading="erpSyncing"
             @click="handleErpSync"
           >ERP物料同步</el-button>
-          <el-button :icon="Link" :loading="erpFlagSyncing" @click="handleErpSyncFlag">同步ERP图纸标记</el-button>
+          <el-button :icon="Link" :loading="erpFlagSyncing" @click="handleErpSyncFlag">回写图号到ERP</el-button>
           <el-button :icon="Upload" @click="handleUpload">上传图纸</el-button>
         </template>
         <el-button :icon="Download" @click="handleDownloadPdf">下载PDF图纸</el-button>
@@ -54,19 +54,21 @@
       <el-table-column type="index" label="序号" width="55" align="center" :index="indexMethod" />
       <el-table-column prop="materialCode" label="物料编码" min-width="120" show-overflow-tooltip />
       <el-table-column prop="materialName" label="物料名称" min-width="150" show-overflow-tooltip />
-      <el-table-column prop="specification" label="物料规格/图号" min-width="180" show-overflow-tooltip />
+      <el-table-column prop="specification" label="物料规格" min-width="160" show-overflow-tooltip />
+      <el-table-column prop="drawingNo" label="图号" min-width="140" show-overflow-tooltip />
+      <el-table-column label="物料类别" min-width="150" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span v-if="row.materialCategoryName || row.materialCategory">
+            {{ row.materialCategoryName || '-' }}<span v-if="row.materialCategory" style="color:#909399"> ({{ row.materialCategory }})</span>
+          </span>
+          <span v-else>-</span>
+        </template>
+      </el-table-column>
       <el-table-column label="来源" width="80" align="center">
         <template #default="{ row }">
           <el-tag :type="row.source === 'ERP' ? 'success' : 'info'" size="small" effect="plain">
             {{ row.source === 'ERP' ? 'ERP' : '手工' }}
           </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="ERP图纸标记" width="100" align="center">
-        <template #default="{ row }">
-          <el-tag v-if="row.erpHaveDrawing === 1" type="success" size="small" effect="dark">是</el-tag>
-          <el-tag v-else-if="row.erpHaveDrawing === 0" type="info" size="small" effect="plain">否</el-tag>
-          <span v-else>-</span>
         </template>
       </el-table-column>
       <el-table-column prop="drawingAddDate" label="图纸新增日期" width="140" align="center" />
@@ -198,6 +200,14 @@
         :closable="false"
         style="margin-bottom: 12px"
       />
+      <el-alert
+        v-if="erpWritebackSummary"
+        :title="erpWritebackSummary"
+        :type="erpWritebackFailed > 0 ? 'error' : 'success'"
+        show-icon
+        :closable="false"
+        style="margin-bottom: 12px"
+      />
       <el-table :data="uploadResultData.details || []" max-height="400" border stripe>
         <el-table-column prop="fileName" label="文件名" min-width="220" show-overflow-tooltip />
         <el-table-column prop="drawingNo" label="提取图号" width="180" show-overflow-tooltip />
@@ -268,7 +278,7 @@ import {
 } from '@element-plus/icons-vue'
 import {
   getMaterialList, searchMaterial, deleteMaterial,
-  erpSyncMaterial, erpSyncDrawingFlag
+  erpSyncByCategory, erpSyncDrawingFlag
 } from '@/api/material'
 import { uploadDrawing, batchUploadDrawings, getDrawingsByMaterialId } from '@/api/drawing'
 import { createShare } from '@/api/share'
@@ -308,6 +318,8 @@ const uploading = ref(false)
 const uploadResultVisible = ref(false)
 const uploadResultData = ref({})
 const uploadResultSummary = ref('')
+const erpWritebackSummary = ref('')
+const erpWritebackFailed = ref(0)
 
 // 预览
 const previewVisible = ref(false)
@@ -379,11 +391,11 @@ function onHeaderFilter(key, cmd) {
   fetchData()
 }
 
-// 手动同步 ERP 物料基础数据
+// 按已配置的物料类别同步 ERP 物料
 async function handleErpSync() {
   try {
     await ElMessageBox.confirm(
-      '将从正航T9 ERP同步全部物料基础数据，按物料编码新增或更新本地物料，是否继续？',
+      '将按管理员配置的物料类别从正航T9 ERP同步物料，按物料编码新增或更新本地物料，是否继续？',
       'ERP物料同步',
       { type: 'warning', confirmButtonText: '开始同步', cancelButtonText: '取消' }
     )
@@ -392,17 +404,18 @@ async function handleErpSync() {
   }
   erpSyncing.value = true
   try {
-    const res = await erpSyncMaterial()
+    const res = await erpSyncByCategory()
     ElMessage.success(res.msg || 'ERP物料同步完成')
     fetchData()
   } catch (err) {
     console.error(err)
+    ElMessage.error(err.response?.data?.msg || 'ERP物料同步失败')
   } finally {
     erpSyncing.value = false
   }
 }
 
-// 手动同步选中物料的 ERP 图纸标记（CU_HaveDrawing：1=是 0=否）
+// 手动回写选中物料的最新图纸文件名到 ERP 图号（PictureNumber）
 async function handleErpSyncFlag() {
   if (!selectedRow.value) {
     ElMessage.warning('请先选中一行物料')
@@ -411,10 +424,11 @@ async function handleErpSyncFlag() {
   erpFlagSyncing.value = true
   try {
     const res = await erpSyncDrawingFlag(selectedRow.value.materialCode)
-    ElMessage.success(res.msg || 'ERP图纸标记同步完成')
+    ElMessage.success(res.msg || 'ERP图号回写完成')
     fetchData()
   } catch (err) {
     console.error(err)
+    ElMessage.error(err.response?.data?.msg || 'ERP图号回写失败')
   } finally {
     erpFlagSyncing.value = false
   }
@@ -561,6 +575,8 @@ async function handleUploadSubmit() {
   try {
     // 汇总统计
     const agg = { total: 0, matched: 0, unmatched: 0, skipped: 0, details: [], drawings: [] }
+    // ERP 图号回写汇总（跨批次累加）
+    const wb = { success: 0, failed: 0, skipped: 0, details: [] }
     for (let i = 0; i < batches.length; i++) {
       const fd = new FormData()
       for (const file of batches[i]) {
@@ -575,11 +591,26 @@ async function handleUploadSubmit() {
       agg.skipped += d.skipped || 0
       agg.details = agg.details.concat(d.details || [])
       agg.drawings = agg.drawings.concat(d.drawings || [])
+      // 累加 ERP 图号回写结果
+      const w = d.erpWriteback || {}
+      wb.success += w.success || 0
+      wb.failed += w.failed || 0
+      wb.skipped += w.skipped || 0
+      wb.details = wb.details.concat(w.details || [])
     }
 
     // 显示上传结果
     uploadResultData.value = agg
     uploadResultSummary.value = `上传完成：共 ${agg.total} 个文件，成功匹配 ${agg.matched} 个，未匹配 ${agg.unmatched} 个，跳过 ${agg.skipped} 个（分 ${batches.length} 批）`
+    // ERP 图号回写提示（有回写动作才显示）
+    erpWritebackFailed.value = wb.failed
+    if (wb.success + wb.failed + wb.skipped > 0) {
+      erpWritebackSummary.value = wb.failed > 0
+        ? `ERP图号回写：成功 ${wb.success} 个，失败 ${wb.failed} 个，跳过 ${wb.skipped} 个（请检查ERP连接或凭据）`
+        : `ERP图号回写成功 ${wb.success} 个${wb.skipped > 0 ? `，跳过 ${wb.skipped} 个` : ''}`
+    } else {
+      erpWritebackSummary.value = ''
+    }
     uploadResultVisible.value = true
 
     // 关闭上传弹窗

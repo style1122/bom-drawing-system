@@ -31,10 +31,10 @@ spring:
   datasource:
     druid:
       driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
-      # 生产环境用环境变量 JDBC_URL 覆盖；本地默认连本机 SQL Server
-      url: ${JDBC_URL:jdbc:sqlserver://localhost:1433;databaseName=BOM_DB;encrypt=false;trustServerCertificate=true;sendStringParametersAsUnicode=true}
-      username: ${JDBC_USERNAME:sa}
-      password: ${JDBC_PASSWORD:Sync@2026}
+      # 密钥类配置无本地默认值，生产/本地均须通过环境变量注入（见 DEPLOY.md）
+      url: ${JDBC_URL}
+      username: ${JDBC_USERNAME}
+      password: ${JDBC_PASSWORD}
       initial-size: 5
       min-idle: 5
       max-active: 20
@@ -68,25 +68,32 @@ mybatis-plus:
       table-prefix: ""
 
 # =============================================================================
-# 正航 T9 ERP ESB 对接配置（物料基础数据 Mat01）
+# 正航 T9 ERP ESB 对接配置（物料基础数据 MaterialData）
 # 密钥 appsecret 通过环境变量 ERP_APPSECRET 覆盖
 # =============================================================================
 erp:
-  base-url: ${ERP_BASE_URL:http://10.1.1.15:860}
-  appid: ${ERP_APPID:chiesbeac90d2bcca79c04}
-  appsecret: ${ERP_APPSECRET:5EBABC79A0AD621B6CFCEA67C92C3064}
-  progid: Mat01
+  # 生产 ESB 地址 10.1.1.10:860；密钥类无本地默认值，须环境变量注入
+  base-url: ${ERP_BASE_URL}
+  appid: ${ERP_APPID}
+  appsecret: ${ERP_APPSECRET}
+  # 功能编号：按 2026-12-21 最新接口文档改为 MaterialData（原 Mat01）
+  progid: MaterialData
   language: zh-CHS
   time-format: millis6
   connect-timeout: 10000
   read-timeout: 120000
   subscribe:
-    enabled: true
-    sscrid: MA01
+    # 订阅同步已关闭（2026-12-21）：物料只通过「物料类别配置 → 按类别同步」进入本系统。
+    # 订阅轮询/回调走 sscrquery 全量接口，无类别过滤，会把 ERP 全库物料灌入本地库，
+    # 与「只同步已配置类别」的业务规则冲突，故彻底关闭。
+    enabled: false
+    # 订阅号：按最新接口文档改为 1000（原 MA01）；游标 key 相应变为 material.1000.*
+    sscrid: 1000
     init-timestamp: 2018-01-01 00:00:00
     secret: ""
     poll:
-      enabled: true
+      # 兜底轮询同样关闭，避免绕过类别配置全量拉取
+      enabled: false
       interval-ms: 300000
       timeout-sec: 240
 

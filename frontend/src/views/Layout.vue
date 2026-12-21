@@ -41,6 +41,10 @@
               />
             </template>
           </el-menu-item>
+          <el-menu-item index="/admin/category-config">
+            <el-icon><Setting /></el-icon>
+            <template #title>物料类别配置</template>
+          </el-menu-item>
         </template>
       </el-menu>
     </el-aside>
@@ -74,7 +78,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import {
-  Monitor, User, CircleCheck, Fold, Expand, Files, Document
+  Monitor, User, CircleCheck, Fold, Expand, Files, Document, Setting
 } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
 import { getPendingUsers } from '@/api/user'

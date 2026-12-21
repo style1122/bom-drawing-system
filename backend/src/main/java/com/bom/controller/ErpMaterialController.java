@@ -5,6 +5,7 @@ import com.bom.erp.ErpMaterialSyncService;
 import com.bom.erp.ErpSyncResult;
 import com.bom.exception.BusinessException;
 import com.bom.service.AuditLogService;
+import com.bom.service.MaterialCategoryConfigService;
 import com.bom.util.Result;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -33,6 +34,9 @@ public class ErpMaterialController {
 
     @Autowired
     private AuditLogService auditLogService;
+
+    @Autowired
+    private MaterialCategoryConfigService categoryConfigService;
 
     /**
      * 测试 ERP 连接与认证凭据。
@@ -73,6 +77,27 @@ public class ErpMaterialController {
     }
 
     /**
+     * 同步全部已配置物料类别（图纸管理页「ERP物料同步」按钮调用）。
+     * 逐个类别拉取，未配置任何类别时返回错误提示。
+     */
+    @PostMapping("/sync-category")
+    public ResponseEntity<Result> syncCategory(HttpServletRequest request) {
+        try {
+            ErpSyncResult result = categoryConfigService.syncAllConfigured();
+            Long userId = (Long) request.getAttribute("userId");
+            auditLogService.log(userId, "按类别同步物料", "MATERIAL", null,
+                    result.getMessage(), request.getRemoteAddr());
+            return result.isSuccess()
+                    ? ResponseEntity.ok(Result.success(result.getMessage(), result))
+                    : ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                            .body(Result.error(result.getMessage()));
+        } catch (BusinessException e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Result.error(e.getCode(), e.getMessage()));
+        }
+    }
+
+    /**
      * 查询最近一次同步结果。
      */
     @GetMapping("/status")
@@ -89,20 +114,21 @@ public class ErpMaterialController {
     }
 
     /**
-     * 手动同步指定物料的“是否存在图纸”标记到 ERP（CU_HaveDrawing）。
-     * 根据本地 drawing 表统计结果推送 1/0。
+     * 手动回写指定物料的最新图纸文件名到 ERP 图号（PictureNumber）。
+     * 取该物料 created_at 最新的一张图纸的 drawing_name（含扩展名）。
      * 请求体：{"materialCode": "100400009193"}
+     * 路径保留 /sync-drawing-flag 以兼容既有前端调用。
      */
     @PostMapping("/sync-drawing-flag")
-    public ResponseEntity<Result> syncDrawingFlag(@RequestBody Map<String, String> body, HttpServletRequest request) {
+    public ResponseEntity<Result> syncPictureNumber(@RequestBody Map<String, String> body, HttpServletRequest request) {
         String materialCode = body == null ? null : body.get("materialCode");
         if (materialCode == null || materialCode.trim().isEmpty()) {
             return ResponseEntity.badRequest().body(Result.error("缺少参数 materialCode"));
         }
         try {
-            Map<String, Object> result = erpMaterialSyncService.syncDrawingFlagForMaterial(materialCode.trim());
+            Map<String, Object> result = erpMaterialSyncService.syncPictureNumberForMaterial(materialCode.trim());
             Long userId = (Long) request.getAttribute("userId");
-            auditLogService.log(userId, "ERP图纸标记同步", "MATERIAL", null,
+            auditLogService.log(userId, "ERP图号回写", "MATERIAL", null,
                     String.valueOf(result.get("message")), request.getRemoteAddr());
             return ResponseEntity.ok(Result.success(String.valueOf(result.get("message")), result));
         } catch (BusinessException e) {

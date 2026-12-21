@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * 正航 T9 ERP 物料基础数据同步服务。
  * <p>
- * 从 ERP 的 Mat01 接口分页拉取物料清单，按物料编码 upsert 到本地 material 表，
+ * 从 ERP 的 MaterialData 接口分页拉取物料清单，按物料编码 upsert 到本地 material 表，
  * 并标记 source=ERP、记录 erp_sync_time。
  */
 @Service
@@ -184,9 +184,14 @@ public class ErpMaterialSyncService {
         material.setMaterialCode(code.trim());
         material.setMaterialName(nvl(erpMaterial.getMaterialName()));
         material.setSpecification(nvl(erpMaterial.getMaterialSpec()));
+        // 图号：ERP PictureNumber 写入 drawing_no，供图纸按图号自动匹配物料使用
+        material.setDrawingNo(nvl(erpMaterial.getPictureNumber()));
         material.setMaterialType(nvl(erpMaterial.getMaterialTypeId()));
+        material.setMaterialTypeName(nvl(erpMaterial.getMaterialTypeName()));
         material.setUnit(nvl(erpMaterial.getUnitId()));
+        material.setUnitName(nvl(erpMaterial.getUnitName()));
         material.setMaterialCategory(nvl(erpMaterial.getMaterialCategoryId()));
+        material.setMaterialCategoryName(nvl(erpMaterial.getMaterialCategoryName()));
         material.setValidityFromDate(nvl(erpMaterial.getValidityFromDate()));
         material.setValidityToDate(nvl(erpMaterial.getValidityToDate()));
         material.setSource("ERP");
@@ -198,45 +203,45 @@ public class ErpMaterialSyncService {
     }
 
     /**
-     * 同步单个物料的“是否存在图纸”标记到 ERP（CU_HaveDrawing：1/0）。
-     * ERP 更新成功后，将本地 material.erp_have_drawing 一并更新，便于界面展示同步状态。
+     * 回写物料的最新图纸文件名到 ERP 图号字段（PictureNumber）。
+     * 同步执行：ERP 不可达/回写失败时抛出异常，由调用方收集并提示用户。
      *
-     * @param materialCode 物料代码（ERP MaterialId）
-     * @param haveDrawing  本地是否存在图纸
+     * @param materialCode  物料代码（ERP MaterialId）
+     * @param pictureNumber 最新图纸文件名（含扩展名）
      */
-    public void syncHaveDrawingFlag(String materialCode, boolean haveDrawing) {
+    public void syncPictureNumber(String materialCode, String pictureNumber) {
         if (materialCode == null || materialCode.trim().isEmpty()) {
             return;
         }
-        erpApiClient.updateMaterialHaveDrawing(materialCode, haveDrawing);
-        materialMapper.updateErpHaveDrawing(materialCode, haveDrawing ? 1 : 0);
-        logger.info("ERP图纸标记同步成功: {} -> {}", materialCode, haveDrawing ? 1 : 0);
+        erpApiClient.updateMaterialPictureNumber(materialCode.trim(), pictureNumber);
+        logger.info("ERP图号回写完成: {} -> {}", materialCode, pictureNumber);
     }
 
     /**
-     * 根据本地图纸数量重算并同步某个物料的 ERP 图纸标记。
-     * 用于上传/删除图纸后主动修正，或手动触发放置不同步的数据。
+     * 手动回写指定物料的最新图纸文件名到 ERP 图号（PictureNumber）。
+     * 取该物料 created_at 最新的一张图纸的 drawing_name（含扩展名）。
      *
      * @param materialCode 物料代码
-     * @return 同步结果信息
+     * @return 回写结果信息
      */
-    public Map<String, Object> syncDrawingFlagForMaterial(String materialCode) {
+    public Map<String, Object> syncPictureNumberForMaterial(String materialCode) {
         Material material = materialMapper.findByCode(materialCode);
         if (material == null) {
             throw new BusinessException("物料不存在: " + materialCode);
         }
-        int drawingCount = drawingMapper.countByMaterialId(material.getId());
-        boolean haveDrawing = drawingCount > 0;
-        syncHaveDrawingFlag(materialCode, haveDrawing);
+        // 按上传时间倒序取最新图纸
+        java.util.List<com.bom.entity.Drawing> drawings = drawingMapper.findByMaterialId(material.getId());
+        String latestName = (drawings == null || drawings.isEmpty()) ? null : drawings.get(0).getDrawingName();
+        if (latestName == null || latestName.isEmpty()) {
+            throw new BusinessException("该物料暂无图纸文件，无法回写图号");
+        }
+        syncPictureNumber(materialCode, latestName);
 
         Map<String, Object> result = new java.util.LinkedHashMap<>();
         result.put("materialCode", materialCode);
         result.put("materialName", material.getMaterialName());
-        result.put("drawingCount", drawingCount);
-        result.put("haveDrawing", haveDrawing);
-        result.put("erpFlag", haveDrawing ? 1 : 0);
-        result.put("message", String.format("ERP图纸标记已同步：%s -> %d（本地图纸 %d 个）",
-                materialCode, haveDrawing ? 1 : 0, drawingCount));
+        result.put("pictureNumber", latestName);
+        result.put("message", String.format("ERP图号回写成功：%s -> %s", materialCode, latestName));
         return result;
     }
 

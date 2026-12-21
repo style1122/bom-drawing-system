@@ -16,8 +16,10 @@ import javax.servlet.http.HttpServletResponse;
 import java.io.*;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @RestController
 @RequestMapping("/api/drawing")
@@ -44,7 +46,35 @@ public class DrawingController {
                     d.getDrawingName(), request.getRemoteAddr());
         }
         String msg = drawings.size() == 1 ? "上传成功" : "上传成功，共解压 " + drawings.size() + " 个文件";
-        return Result.success(msg, drawings);
+
+        // 同步回写最新图纸文件名到 ERP 图号（PictureNumber），失败并入 msg 提示用户
+        Set<Long> materialIds = new HashSet<>();
+        for (Drawing d : drawings) {
+            if (d.getMaterialId() != null) {
+                materialIds.add(d.getMaterialId());
+            }
+        }
+        Map<String, Object> erpWriteback = drawingService.writebackPictureNumber(materialIds);
+        msg += buildWritebackMsg(erpWriteback);
+
+        // 返回结构：{drawings:[...], erpWriteback:{...}}
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("drawings", drawings);
+        data.put("erpWriteback", erpWriteback);
+        return Result.success(msg, data);
+    }
+
+    /** 根据 ERP 图号回写结果拼接提示文案（仅失败时追加） */
+    private String buildWritebackMsg(Map<String, Object> erpWriteback) {
+        int failed = erpWriteback.get("failed") instanceof Number ? ((Number) erpWriteback.get("failed")).intValue() : 0;
+        int success = erpWriteback.get("success") instanceof Number ? ((Number) erpWriteback.get("success")).intValue() : 0;
+        if (failed > 0) {
+            return String.format("；ERP图号回写成功 %d 个，失败 %d 个（请检查ERP连接或凭据）", success, failed);
+        }
+        if (success > 0) {
+            return String.format("；ERP图号回写成功 %d 个", success);
+        }
+        return "";
     }
 
     /**
@@ -70,8 +100,22 @@ public class DrawingController {
         int matched = (int) result.get("matched");
         int unmatched = (int) result.get("unmatched");
         int skipped = (int) result.get("skipped");
-        String msg = String.format("上传完成：共%d个文件，成功匹配%d个，未匹配%d个", 
+
+        // 同步回写每个匹配物料的最新图纸文件名到 ERP 图号（PictureNumber）
+        Set<Long> materialIds = new HashSet<>();
+        if (drawings != null) {
+            for (Drawing d : drawings) {
+                if (d.getMaterialId() != null) {
+                    materialIds.add(d.getMaterialId());
+                }
+            }
+        }
+        Map<String, Object> erpWriteback = drawingService.writebackPictureNumber(materialIds);
+        result.put("erpWriteback", erpWriteback);
+
+        String msg = String.format("上传完成：共%d个文件，成功匹配%d个，未匹配%d个",
                 files.length, matched, unmatched + skipped);
+        msg += buildWritebackMsg(erpWriteback);
         return Result.success(msg, result);
     }
 

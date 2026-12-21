@@ -28,9 +28,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -56,16 +53,6 @@ public class DrawingService {
 
     @Autowired
     private ErpMaterialSyncService erpMaterialSyncService;
-
-    /** ERP 图纸标记异步推送线程池：上传不被 ERP 调用阻塞 */
-    private final ExecutorService erpNotifyExecutor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "erp-drawing-flag-notify");
-        t.setDaemon(true);
-        return t;
-    });
-
-    /** 已排队推送 ERP 图纸标记的物料编码（同物料去重，避免批量上传时重复推送） */
-    private final java.util.Set<String> pendingErpFlagCodes = ConcurrentHashMap.newKeySet();
 
     /**
      * 上传文件（支持ZIP压缩包或单个文件）
@@ -196,9 +183,6 @@ public class DrawingService {
             throw new BusinessException("压缩包内未找到支持的文件（需包含 .pdf / .sldprt / .sldasm / .slddrw 文件）");
         }
 
-        // ZIP 解压上传成功后，同步 ERP 图纸标记
-        notifyErpHaveDrawing(materialId, true);
-
         logger.info("ZIP上传完成，共解压 {} 个图纸文件，materialId={}", result.size(), materialId);
         return result;
     }
@@ -240,9 +224,6 @@ public class DrawingService {
             drawing.setCreatedBy(uploadedBy);
             drawing.setCreatedAt(new Date());
             drawingMapper.insert(drawing);
-
-            // 上传成功后，同步 ERP 图纸标记（CU_HaveDrawing=1）
-            notifyErpHaveDrawing(materialId, true);
 
             logger.info("图纸上传成功: drawingCode={}, fileName={}", drawingCode, originalFilename);
             return drawing;
@@ -350,34 +331,71 @@ public class DrawingService {
     }
 
     /**
-     * 上传图纸后通知 ERP：该物料存在图纸（CU_HaveDrawing=1）。
-     * 同步失败不阻断本地上传，仅记录日志并收集警告信息。
+     * 同步回写每个物料最新图纸的文件名到 ERP 图号字段（PictureNumber）。
+     * <p>
+     * 取每个物料 created_at 最新的一张图纸的 drawing_name（含扩展名）；
+     * 同步执行，ERP 不可达时记录失败并继续下一个物料，失败信息返回给调用方提示用户。
+     * 上传本身已落库，回写失败不回滚上传。
+     *
+     * @param materialIds 本次上传涉及的物料ID集合（内部去重）
+     * @return {success, failed, skipped, details:[{materialCode, materialName, pictureNumber, ok, error}]}
      */
-    private void notifyErpHaveDrawing(Long materialId, boolean haveDrawing) {
-        if (materialId == null) {
-            return;
-        }
-        erpNotifyExecutor.submit(() -> {
-            try {
+    public Map<String, Object> writebackPictureNumber(Set<Long> materialIds) {
+        int success = 0;
+        int failed = 0;
+        int skipped = 0;
+        List<Map<String, Object>> details = new ArrayList<>();
+
+        if (materialIds != null && !materialIds.isEmpty()) {
+            for (Long materialId : materialIds) {
+                Map<String, Object> d = new LinkedHashMap<>();
+                if (materialId == null) {
+                    continue;
+                }
                 Material material = materialMapper.findById(materialId);
                 if (material == null || material.getMaterialCode() == null || material.getMaterialCode().isEmpty()) {
-                    logger.warn("上传成功但物料不存在或缺少物料编码，跳过 ERP 图纸标记同步: materialId={}", materialId);
-                    return;
+                    skipped++;
+                    d.put("materialId", materialId);
+                    d.put("ok", false);
+                    d.put("error", "物料不存在或缺少物料编码");
+                    details.add(d);
+                    continue;
                 }
-                String code = material.getMaterialCode();
-                if (!pendingErpFlagCodes.add(code)) {
-                    logger.debug("ERP 图纸标记推送已排队，跳过重复物料: {}", code);
-                    return;
+                // findByMaterialId 已按 created_at DESC 排序，取第一条即最新图纸
+                List<Drawing> drawings = drawingMapper.findByMaterialId(materialId);
+                String latestName = (drawings == null || drawings.isEmpty())
+                        ? null : drawings.get(0).getDrawingName();
+                d.put("materialCode", material.getMaterialCode());
+                d.put("materialName", material.getMaterialName());
+                d.put("pictureNumber", latestName);
+                if (latestName == null || latestName.isEmpty()) {
+                    skipped++;
+                    d.put("ok", false);
+                    d.put("error", "该物料无图纸文件");
+                    details.add(d);
+                    continue;
                 }
                 try {
-                    erpMaterialSyncService.syncHaveDrawingFlag(code, haveDrawing);
-                } finally {
-                    pendingErpFlagCodes.remove(code);
+                    erpMaterialSyncService.syncPictureNumber(material.getMaterialCode(), latestName);
+                    success++;
+                    d.put("ok", true);
+                } catch (Exception e) {
+                    failed++;
+                    d.put("ok", false);
+                    d.put("error", e.getMessage());
+                    logger.error("ERP图号回写失败: materialCode={}, pictureNumber={}",
+                            material.getMaterialCode(), latestName, e);
                 }
-            } catch (Exception e) {
-                logger.error("ERP图纸标记同步失败 materialId={}", materialId, e);
+                details.add(d);
             }
-        });
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("success", success);
+        result.put("failed", failed);
+        result.put("skipped", skipped);
+        result.put("details", details);
+        return result;
     }
 
     /**

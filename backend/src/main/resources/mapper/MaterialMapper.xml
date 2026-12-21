@@ -11,9 +11,11 @@
         <result property="materialType" column="material_type"/>
         <result property="unit" column="unit"/>
         <result property="materialCategory" column="material_category"/>
+        <result property="materialTypeName" column="material_type_name"/>
+        <result property="materialCategoryName" column="material_category_name"/>
+        <result property="unitName" column="unit_name"/>
         <result property="validityFromDate" column="validity_from_date"/>
         <result property="validityToDate" column="validity_to_date"/>
-        <result property="erpHaveDrawing" column="erp_have_drawing"/>
         <result property="weight" column="weight"/>
         <result property="materialAttr" column="material_attr"/>
         <result property="source" column="source"/>
@@ -34,16 +36,19 @@
     </resultMap>
 
     <insert id="insert" parameterType="com.bom.entity.Material" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO material (material_code, material_name, specification, drawing_no, material_type, unit,
-                              material_category, validity_from_date, validity_to_date,
+        INSERT INTO material (material_code, material_name, specification, drawing_no, material_type, material_type_name, unit, unit_name,
+                              material_category, material_category_name, validity_from_date, validity_to_date,
                               source, erp_sync_time, created_by, created_at, updated_at)
         VALUES (CONVERT(NVARCHAR(64),#{materialCode}),
                 CONVERT(NVARCHAR(256),#{materialName}),
                 CONVERT(NVARCHAR(512),#{specification}),
                 CONVERT(NVARCHAR(128),#{drawingNo}),
                 ISNULL(NULLIF(CONVERT(NVARCHAR(32),#{materialType}), N''), N'零件'),
+                CONVERT(NVARCHAR(128),#{materialTypeName}),
                 ISNULL(NULLIF(CONVERT(NVARCHAR(16),#{unit}), N''), N'个'),
+                CONVERT(NVARCHAR(128),#{unitName}),
                 CONVERT(NVARCHAR(32),#{materialCategory}),
+                CONVERT(NVARCHAR(256),#{materialCategoryName}),
                 CONVERT(DATE, NULLIF(#{validityFromDate}, ''), 23),
                 CONVERT(DATE, NULLIF(#{validityToDate}, ''), 23),
                 ISNULL(CONVERT(NVARCHAR(32),#{source}), N'MANUAL'),
@@ -53,8 +58,8 @@
     </insert>
 
     <insert id="batchInsert">
-        INSERT INTO material (material_code, material_name, specification, drawing_no, material_type, unit,
-                              material_category, validity_from_date, validity_to_date,
+        INSERT INTO material (material_code, material_name, specification, drawing_no, material_type, material_type_name, unit, unit_name,
+                              material_category, material_category_name, validity_from_date, validity_to_date,
                               source, erp_sync_time, created_by, created_at, updated_at)
         VALUES
         <foreach collection="list" item="item" separator=",">
@@ -63,8 +68,11 @@
              CONVERT(NVARCHAR(512),#{item.specification}),
              CONVERT(NVARCHAR(128),#{item.drawingNo}),
              ISNULL(NULLIF(CONVERT(NVARCHAR(32),#{item.materialType}), N''), N'零件'),
+             CONVERT(NVARCHAR(128),#{item.materialTypeName}),
              ISNULL(NULLIF(CONVERT(NVARCHAR(16),#{item.unit}), N''), N'个'),
+             CONVERT(NVARCHAR(128),#{item.unitName}),
              CONVERT(NVARCHAR(32),#{item.materialCategory}),
+             CONVERT(NVARCHAR(256),#{item.materialCategoryName}),
              CONVERT(DATE, NULLIF(#{item.validityFromDate}, ''), 23),
              CONVERT(DATE, NULLIF(#{item.validityToDate}, ''), 23),
              ISNULL(CONVERT(NVARCHAR(32),#{item.source}), N'MANUAL'),
@@ -79,24 +87,19 @@
         UPDATE material SET
             material_name = COALESCE(NULLIF(CONVERT(NVARCHAR(256), #{materialName}), N''), material_name),
             specification = COALESCE(NULLIF(CONVERT(NVARCHAR(512), #{specification}), N''), specification),
+            drawing_no = COALESCE(NULLIF(CONVERT(NVARCHAR(128), #{drawingNo}), N''), drawing_no),
             material_type = COALESCE(NULLIF(CONVERT(NVARCHAR(32), #{materialType}), N''), material_type),
+            material_type_name = COALESCE(NULLIF(CONVERT(NVARCHAR(128), #{materialTypeName}), N''), material_type_name),
             unit = COALESCE(NULLIF(LEFT(CONVERT(NVARCHAR(16), #{unit}), 16), N''), unit),
+            unit_name = COALESCE(NULLIF(CONVERT(NVARCHAR(128), #{unitName}), N''), unit_name),
             material_category = COALESCE(NULLIF(CONVERT(NVARCHAR(32), #{materialCategory}), N''), material_category),
+            material_category_name = COALESCE(NULLIF(CONVERT(NVARCHAR(256), #{materialCategoryName}), N''), material_category_name),
             validity_from_date = CONVERT(DATE, NULLIF(#{validityFromDate}, ''), 23),
             validity_to_date = CONVERT(DATE, NULLIF(#{validityToDate}, ''), 23),
             source = N'ERP',
             erp_sync_time = GETDATE(),
             updated_at = GETDATE()
         WHERE material_code = #{materialCode}
-    </update>
-
-    <!-- ERP 图纸标记同步：按物料编码更新本地记录，便于界面展示同步状态 -->
-    <update id="updateErpHaveDrawing">
-        UPDATE material SET
-            erp_have_drawing = #{flag},
-            erp_sync_time = GETDATE(),
-            updated_at = GETDATE()
-        WHERE material_code = #{code}
     </update>
 
     <select id="findByCode" resultMap="materialMap">

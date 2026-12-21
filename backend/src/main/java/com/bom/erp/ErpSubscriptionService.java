@@ -42,18 +42,18 @@ public class ErpSubscriptionService {
     /** 轮询执行线程命名序号 */
     private static final AtomicInteger POLL_THREAD_SEQ = new AtomicInteger();
 
-    @Value("${erp.subscribe.enabled:true}")
+    @Value("${erp.subscribe.enabled:false}")
     private boolean subscribeEnabled;
 
-    @Value("${erp.subscribe.sscrid:MA01}")
+    @Value("${erp.subscribe.sscrid:1000}")
     private String sscrid;
 
     /** 无游标时的初始查询时间戳 */
     @Value("${erp.subscribe.init-timestamp:2018-01-01 00:00:00}")
     private String initTimestamp;
 
-    /** 兜底轮询开关：实时通知正常时可关闭；默认开启 */
-    @Value("${erp.subscribe.poll.enabled:true}")
+    /** 兜底轮询开关：物料只走类别配置同步，默认关闭 */
+    @Value("${erp.subscribe.poll.enabled:false}")
     private boolean pollEnabled;
 
     /** 单轮兜底轮询的硬超时（秒）：超时则强制终止本轮，避免 ERP 接口卡死占用调度线程 */
@@ -130,8 +130,14 @@ public class ErpSubscriptionService {
     }
 
     /**
-     * 处理 ERP 订阅通知：直接用通知报文中的物料数据同步（实时，不依赖 sscrquery 的分钟级延迟）。
-     * action：0=新增/更新，2=删除（或 DeleteTime 非空）。
+     * 处理 ERP 订阅通知，兼容两种报文协议：
+     * <p>
+     * 1）新协议（正航 ESB 文档 1000_sscrquery）：通知报文仅携带元数据
+     *    （funcid= comMaterialGroup、sscrid、lastoperatetime、method、trcode、cltrcode），
+     *    不含 data 明细。按文档 F&Q，第三方收到通知后须主动调用订阅查询接口 sscrquery 拉取异动。
+     *    这里异步触发一次增量拉取，避免阻塞 ERP 回调应答。
+     * 2）旧协议：通知报文直接携带 data:[{comMaterialGroup:[...]}] 明细，同步直连 upsert，
+     *    action：0=新增/更新，2=删除（或 DeleteTime 非空）。
      */
     public Map<String, Object> processNotification(Map<String, Object> body) {
         Map<String, Object> result = new LinkedHashMap<>();
@@ -140,45 +146,59 @@ public class ErpSubscriptionService {
             result.put("message", "订阅同步未启用");
             return result;
         }
+        if (body == null) {
+            body = java.util.Collections.emptyMap();
+        }
+
+        Object dataObj = body.get("data");
+        // 新协议：无 data 明细（或空明细）→ 异步触发一次 sscrquery 增量拉取
+        if (!(dataObj instanceof List) || ((List<?>) dataObj).isEmpty()) {
+            pullExecutor.submit(this::pullChanges);
+            result.put("success", true);
+            result.put("mode", "async-pull");
+            result.put("message", "收到元数据订阅通知，已异步触发 sscrquery 增量拉取");
+            logger.info(result.get("message").toString());
+            return result;
+        }
+
+        // 旧协议：通知报文中直接携带明细，同步直连处理
         int processed = 0;
         int deleted = 0;
         int failed = 0;
 
         int action = body.get("action") instanceof Number ? ((Number) body.get("action")).intValue() : -1;
-        Object dataObj = body.get("data");
-        if (dataObj instanceof List) {
-            for (Object itemObj : (List<?>) dataObj) {
-                if (!(itemObj instanceof Map)) {
+        for (Object itemObj : (List<?>) dataObj) {
+            if (!(itemObj instanceof Map)) {
+                continue;
+            }
+            Object groupObj = ((Map<?, ?>) itemObj).get("comMaterialGroup");
+            if (!(groupObj instanceof List)) {
+                continue;
+            }
+            for (Object matObj : (List<?>) groupObj) {
+                if (!(matObj instanceof Map)) {
                     continue;
                 }
-                Object groupObj = ((Map<?, ?>) itemObj).get("comMaterialGroup");
-                if (!(groupObj instanceof List)) {
-                    continue;
-                }
-                for (Object matObj : (List<?>) groupObj) {
-                    if (!(matObj instanceof Map)) {
-                        continue;
+                Map<?, ?> mat = (Map<?, ?>) matObj;
+                String code = str(mat.get("MaterialId"));
+                String deleteTime = str(mat.get("DeleteTime"));
+                boolean isDelete = action == 2 || (deleteTime != null && !deleteTime.isEmpty());
+                try {
+                    if (isDelete) {
+                        deleted += handleDelete(code);
+                    } else {
+                        upsertFromNotification(mat);
+                        processed++;
                     }
-                    Map<?, ?> mat = (Map<?, ?>) matObj;
-                    String code = str(mat.get("MaterialId"));
-                    String deleteTime = str(mat.get("DeleteTime"));
-                    boolean isDelete = action == 2 || (deleteTime != null && !deleteTime.isEmpty());
-                    try {
-                        if (isDelete) {
-                            deleted += handleDelete(code);
-                        } else {
-                            upsertFromNotification(mat);
-                            processed++;
-                        }
-                    } catch (Exception e) {
-                        failed++;
-                        logger.error("订阅通知同步物料失败: {} - {}", code, e.getMessage(), e);
-                    }
+                } catch (Exception e) {
+                    failed++;
+                    logger.error("订阅通知同步物料失败: {} - {}", code, e.getMessage(), e);
                 }
             }
         }
 
         result.put("success", true);
+        result.put("mode", "inline-data");
         result.put("processed", processed);
         result.put("deleted", deleted);
         result.put("failed", failed);
@@ -190,7 +210,7 @@ public class ErpSubscriptionService {
 
     /**
      * 用通知报文中的物料字段 upsert 本地记录。
-     * 注意：通知报文仅含部分字段（编码/名称/规格/图纸标记），
+     * 注意：通知报文仅含部分字段（编码/名称/规格/图号），
      * 类型/单位等其余字段由定时订阅查询在索引追上后补齐。
      */
     private void upsertFromNotification(Map<?, ?> mat) {
@@ -202,16 +222,13 @@ public class ErpSubscriptionService {
         m.setMaterialId(code);
         m.setMaterialName(str(mat.get("MaterialName")));
         m.setMaterialSpec(str(mat.get("MaterialSpec")));
-        Object haveDrawing = mat.get("CU_HaveDrawing");
-        if (haveDrawing instanceof Boolean) {
-            m.setCuHaveDrawing((Boolean) haveDrawing);
-        } else if (haveDrawing instanceof Number) {
-            m.setCuHaveDrawing(((Number) haveDrawing).intValue() == 1);
-        }
+        m.setPictureNumber(str(mat.get("PictureNumber")));
+        m.setMaterialTypeName(str(mat.get("MaterialTypeName")));
+        m.setMaterialCategoryId(str(mat.get("MaterialCategoryId")));
+        m.setMaterialCategoryName(str(mat.get("MaterialCategoryName")));
+        m.setUnitId(str(mat.get("UnitId")));
+        m.setUnitName(str(mat.get("UnitName")));
         erpMaterialSyncService.upsertMaterial(m);
-        if (m.getCuHaveDrawing() != null) {
-            materialMapper.updateErpHaveDrawing(code, m.getCuHaveDrawing() ? 1 : 0);
-        }
     }
 
     private String str(Object o) {
@@ -279,11 +296,6 @@ public class ErpSubscriptionService {
                         deleted += handleDelete(code);
                     } else if (detail.getData() != null) {
                         erpMaterialSyncService.upsertMaterial(detail.getData());
-                        // 同步 ERP 返回的图纸标记到本地记录，保持两侧一致
-                        if (detail.getData().getCuHaveDrawing() != null) {
-                            materialMapper.updateErpHaveDrawing(detail.getData().getMaterialId(),
-                                    detail.getData().getCuHaveDrawing() ? 1 : 0);
-                        }
                         upserted++;
                     }
                 } catch (Exception e) {

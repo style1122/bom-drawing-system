@@ -27,14 +27,14 @@ import java.util.concurrent.ThreadLocalRandom;
  * 正航 T9 ERP ESB 客户端。
  * <p>
  * 认证：POST /esb/api/auth.do，appid+appsecret+time 做 MD5 签名，返回 token。
- * 业务：POST /esb/erp/getlist.do，token+appsecret+time 做 MD5 签名，progid=Mat01 分页拉取物料。
+ * 业务：POST /esb/erp/getlist.do，token+appsecret+time 做 MD5 签名，progid=MaterialData 分页拉取物料。
  */
 @Component
 public class ErpApiClient {
 
     private static final Logger logger = LoggerFactory.getLogger(ErpApiClient.class);
 
-    @Value("${erp.base-url:http://10.1.1.15:860}")
+    @Value("${erp.base-url:http://10.1.1.10:860}")
     private String baseUrl;
 
     @Value("${erp.appid:}")
@@ -43,7 +43,7 @@ public class ErpApiClient {
     @Value("${erp.appsecret:}")
     private String appsecret;
 
-    @Value("${erp.progid:Mat01}")
+    @Value("${erp.progid:MaterialData}")
     private String progid;
 
     @Value("${erp.language:zh-CHS}")
@@ -199,13 +199,13 @@ public class ErpApiClient {
     }
 
     /**
-     * 更新物料基础数据的“是否存在图纸”标记（CU_HaveDrawing：1=是，0=否）。
-     * 接口：POST /esb/erp/update.do，progid=Mat01。
+     * 回写物料的最新图纸文件名到 ERP 的图号字段（PictureNumber）。
+     * 接口：POST /esb/erp/update.do，progid=MaterialData。
      *
-     * @param materialCode 物料代码（ERP MaterialId）
-     * @param haveDrawing  是否存在图纸
+     * @param materialCode  物料代码（ERP MaterialId，主键）
+     * @param pictureNumber 图号值（本系统取该物料最新上传图纸的文件名，含扩展名）
      */
-    public void updateMaterialHaveDrawing(String materialCode, boolean haveDrawing) {
+    public void updateMaterialPictureNumber(String materialCode, String pictureNumber) {
         validateConfig();
         String token = getToken();
         Map<String, Object> body = new LinkedHashMap<>();
@@ -217,7 +217,7 @@ public class ErpApiClient {
 
         Map<String, Object> materialGroup = new LinkedHashMap<>();
         materialGroup.put("MaterialId", materialCode);
-        materialGroup.put("CU_HaveDrawing", haveDrawing ? 1 : 0);
+        materialGroup.put("PictureNumber", pictureNumber == null ? "" : pictureNumber);
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("MaterialGroup", materialGroup);
@@ -226,16 +226,16 @@ public class ErpApiClient {
         JsonNode root = postJson(baseUrl + "/esb/erp/update.do", body);
         int status = root.path("status").asInt(-1);
         if (status != 1) {
-            throw new BusinessException("ERP更新失败: " + serverError(root));
+            throw new BusinessException("ERP图号回写失败: " + serverError(root));
         }
-        logger.info("ERP物料图纸标记更新成功: {} -> {}", materialCode, haveDrawing ? 1 : 0);
+        logger.info("ERP图号回写成功: {} -> {}", materialCode, pictureNumber);
     }
 
     /**
      * 订阅查询：按最后修改时间增量拉取物料异动数据。
      * 接口：POST /esb/erp/sscrquery.do，订阅号 sscrid。
      *
-     * @param sscrid     订阅号（如 MA01）
+     * @param sscrid     订阅号（如 1000）
      * @param timestamp  上次查询最后一笔的最后修改时间（第一页传 null 或初始时间）
      * @param pkvalues   上次查询最后一笔的主键（第一页传 null）
      */
@@ -302,14 +302,17 @@ public class ErpApiClient {
         ErpMaterial m = new ErpMaterial();
         m.setMaterialId(text(node, "MaterialId"));
         m.setMaterialName(text(node, "MaterialName"));
+        m.setMaterialNameChs(text(node, "MaterialName_chs"));
         m.setMaterialTypeId(text(node, "MaterialTypeId"));
+        m.setMaterialTypeName(text(node, "MaterialTypeName"));
         m.setMaterialSpec(text(node, "MaterialSpec"));
         m.setMaterialCategoryId(text(node, "MaterialCategoryId"));
+        m.setMaterialCategoryName(text(node, "MaterialCategoryName"));
         m.setUnitId(text(node, "UnitId"));
+        m.setUnitName(text(node, "UnitName"));
+        m.setPictureNumber(text(node, "PictureNumber"));
         m.setValidityFromDate(text(node, "ValidityFromDate"));
         m.setValidityToDate(text(node, "ValidityToDate"));
-        JsonNode haveDrawing = node.get("CU_HaveDrawing");
-        m.setCuHaveDrawing(haveDrawing == null || haveDrawing.isNull() ? null : haveDrawing.asBoolean());
         return m;
     }
 

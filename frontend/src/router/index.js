@@ -73,6 +73,13 @@ const routes = [
         name: 'UserReview',
         component: () => import('@/views/admin/UserReview.vue'),
         meta: { requiresAuth: true, roles: ['ADMIN'] }
+      },
+      // 物料类别同步配置 — 仅管理员
+      {
+        path: 'admin/category-config',
+        name: 'CategoryConfig',
+        component: () => import('@/views/admin/CategoryConfig.vue'),
+        meta: { requiresAuth: true, roles: ['ADMIN'] }
       }
     ]
   }

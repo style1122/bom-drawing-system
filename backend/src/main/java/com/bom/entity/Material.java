@@ -24,12 +24,16 @@ public class Material {
     private String unit;
     @TableField("material_category")
     private String materialCategory;     // 物料类别（ERP MaterialCategoryId）
+    @TableField("material_type_name")
+    private String materialTypeName;     // 物料类型名称（ERP MaterialTypeName）
+    @TableField("material_category_name")
+    private String materialCategoryName; // 物料类别名称（ERP MaterialCategoryName）
+    @TableField("unit_name")
+    private String unitName;             // 基本单位名称（ERP UnitName）
     @TableField("validity_from_date")
     private String validityFromDate;     // 有效期从（yyyy-MM-dd，ERP 同步）
     @TableField("validity_to_date")
     private String validityToDate;       // 有效期至（yyyy-MM-dd，ERP 同步）
-    @TableField("erp_have_drawing")
-    private Integer erpHaveDrawing;      // ERP 是否存在图纸标记（0=否 1=是，ERP 同步）
     private BigDecimal weight;
     @TableField("material_attr")
     private String materialAttr;
@@ -73,12 +77,16 @@ public class Material {
     public void setUnit(String unit) { this.unit = unit; }
     public String getMaterialCategory() { return materialCategory; }
     public void setMaterialCategory(String materialCategory) { this.materialCategory = materialCategory; }
+    public String getMaterialTypeName() { return materialTypeName; }
+    public void setMaterialTypeName(String materialTypeName) { this.materialTypeName = materialTypeName; }
+    public String getMaterialCategoryName() { return materialCategoryName; }
+    public void setMaterialCategoryName(String materialCategoryName) { this.materialCategoryName = materialCategoryName; }
+    public String getUnitName() { return unitName; }
+    public void setUnitName(String unitName) { this.unitName = unitName; }
     public String getValidityFromDate() { return validityFromDate; }
     public void setValidityFromDate(String validityFromDate) { this.validityFromDate = validityFromDate; }
     public String getValidityToDate() { return validityToDate; }
     public void setValidityToDate(String validityToDate) { this.validityToDate = validityToDate; }
-    public Integer getErpHaveDrawing() { return erpHaveDrawing; }
-    public void setErpHaveDrawing(Integer erpHaveDrawing) { this.erpHaveDrawing = erpHaveDrawing; }
     public BigDecimal getWeight() { return weight; }
     public void setWeight(BigDecimal weight) { this.weight = weight; }
     public String getMaterialAttr() { return materialAttr; }

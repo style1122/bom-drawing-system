@@ -28,9 +28,6 @@ public interface MaterialMapper extends BaseMapper<Material> {
     /** 更新 ERP 同步字段（按 material_code 匹配），用于 ERP 物料同步 */
     int updateErpFields(Material material);
 
-    /** 更新 ERP 图纸标记与同步时间（按 material_code 匹配） */
-    int updateErpHaveDrawing(@Param("code") String code, @Param("flag") Integer flag);
-
     int deleteById(@Param("id") Long id);
 
     /** 按物料编码删除（订阅同步删除用） */

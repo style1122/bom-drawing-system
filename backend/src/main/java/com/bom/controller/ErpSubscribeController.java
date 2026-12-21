@@ -37,7 +37,7 @@ public class ErpSubscribeController {
     @Autowired
     private AuditLogService auditLogService;
 
-    @Value("${erp.subscribe.sscrid:MA01}")
+    @Value("${erp.subscribe.sscrid:1000}")
     private String sscrid;
 
     /** 可选回调密钥：配置后 ERP 回调需在请求头 X-Subscribe-Secret 携带 */

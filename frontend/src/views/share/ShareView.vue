@@ -37,6 +37,10 @@
           <el-descriptions-item label="物料规格" :span="2">
             {{ material.specification || '-' }}
           </el-descriptions-item>
+          <el-descriptions-item label="图号">{{ material.drawingNo || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="物料类别">
+            {{ material.materialCategoryName || material.materialCategory || '-' }}
+          </el-descriptions-item>
         </el-descriptions>
       </el-card>
 

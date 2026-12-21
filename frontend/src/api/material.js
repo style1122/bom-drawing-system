@@ -44,7 +44,30 @@ export function getErpSyncStatus() {
   return request.get('/material/erp/status')
 }
 
-/** 手动同步某个物料的“是否存在图纸”标记到 ERP（CU_HaveDrawing） */
+/** 按已配置的物料类别同步 ERP 物料（图纸管理页同步按钮用） */
+export function erpSyncByCategory() {
+  return request.post('/material/erp/sync-category', {}, { timeout: 180000 })
+}
+
+// ===== 物料类别配置（管理员） =====
+
+export function getCategoryConfig() {
+  return request.get('/category-config')
+}
+
+export function saveCategoryConfig(data) {
+  return request.post('/category-config', data, { timeout: 180000 })
+}
+
+export function syncCategoryConfig(id) {
+  return request.post(`/category-config/sync/${id}`, {}, { timeout: 180000 })
+}
+
+export function deleteCategoryConfig(id) {
+  return request.delete(`/category-config/${id}`)
+}
+
+/** 手动回写某个物料的最新图纸文件名到 ERP 图号（PictureNumber） */
 export function erpSyncDrawingFlag(materialCode) {
   return request.post('/material/erp/sync-drawing-flag', { materialCode }, { timeout: 120000 })
 }
