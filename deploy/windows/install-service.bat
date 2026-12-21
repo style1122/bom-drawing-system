@@ -17,13 +17,7 @@ if not exist "%APP_HOME%bom-drawing-system.exe" (
     echo and rename it to bom-drawing-system.exe in this directory.
     exit /b 1
 )
-if not exist "%APP_HOME%application.yml" (
-    echo [ERROR] application.yml not found in %APP_HOME%
-    echo Copy application.example.yml to application.yml and fill in the real values.
-    echo Spring Boot loads it automatically; no environment variables needed.
-    exit /b 1
-)
-echo [OK] External config found.
+echo [OK] All configuration is built into the jar; no external config needed.
 
 "%APP_HOME%bom-drawing-system.exe" install
 if errorlevel 1 ( echo [FAILED] Service install failed & exit /b 1 )

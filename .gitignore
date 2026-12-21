@@ -12,7 +12,3 @@ frontend/dist/
 *.jar
 *.war
 *.iml
-
-# ---- 部署配置文件（含密钥，绝不入库；用 application.example.yml 作模板）----
-# 只忽略部署目录的真实配置文件；源码 backend/src/main/resources/application.yml 必须入库
-deploy/windows/application.yml

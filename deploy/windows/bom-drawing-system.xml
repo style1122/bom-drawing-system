@@ -15,10 +15,9 @@
   1. 从 https://github.com/winsw/winsw/releases 下载 WinSW-x64.exe，
      重命名为 bom-drawing-system.exe 与本文件放在同一目录（即 %BASE%）。
   2. 将构建产物 bom-drawing-system.jar 也放在该目录。
-  3. 配置全部放在本目录的 application.yml（明文，含密钥，已 gitignore）：
-     把 application.example.yml 复制为 application.yml 并填真实值即可。
-     Spring Boot 启动时会优先加载 jar 同目录的该文件，按属性覆盖 jar 内默认值，
-     无需环境变量、无需重新打包。注意改配置后需重启服务才生效。
-  4. 执行 install-service.bat 注册服务（内含配置文件预检），
+  3. 全部配置已明文打包进 jar（BOOT-INF/classes/application.yml），
+     部署只需这一个 jar 文件，无需环境变量注入、无需外部配置文件。
+     改配置需修改 backend/src/main/resources/application.yml 并重新打包。
+  4. 执行 install-service.bat 注册服务，
      services.msc 中启动“BOM Drawing System”。
 -->

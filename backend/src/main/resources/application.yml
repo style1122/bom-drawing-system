@@ -1,10 +1,9 @@
 # =============================================================================
 # BOM 图纸管理系统 —— Spring Boot 配置文件
 # 部署于 Windows Server 2019 + SQL Server 2019
-# 说明：本文件为「默认配置」，明文可读，编译进 jar。
-#       部署时把 application.yml（明文，含密钥）与 jar 放同一目录，
-#       Spring Boot 会自动优先加载外部文件并按属性覆盖本文件的同名项。
-#       外部配置文件已在 .gitignore 中忽略，不进入版本库（见 DEPLOY.md 第 5 节）。
+# 说明：全部配置为明文，编译打包进 jar 内（BOOT-INF/classes/application.yml）。
+#       部署时只需拷贝 jar 一个文件，无需环境变量注入、无需额外配置文件。
+#       改配置需改本文件并重新打包（见 DEPLOY.md 第 5 节）。
 # =============================================================================
 
 server:
@@ -33,10 +32,10 @@ spring:
   datasource:
     druid:
       driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
-      # 默认开发配置；密钥由 jar 同目录的 application.yml 覆盖
+      # 数据库连接配置（明文内置，生产 10.1.1.10 的 BOM_DB）
       url: jdbc:sqlserver://localhost:1433;databaseName=BOM_DB;encrypt=false;trustServerCertificate=true;sendStringParametersAsUnicode=true
       username: sa
-      password: ""
+      password: "Lx@2026"
       initial-size: 5
       min-idle: 5
       max-active: 20
@@ -70,14 +69,13 @@ mybatis-plus:
       table-prefix: ""
 
 # =============================================================================
-# 正航 T9 ERP ESB 对接配置（物料基础数据 MaterialData）
-# 密钥 appsecret 通过环境变量 ERP_APPSECRET 覆盖
+# 正航 T9 ERP ESB 对接配置（物料基础数据 MaterialData，明文内置）
 # =============================================================================
 erp:
-  # 生产 ESB 地址；appid/appsecret 由 jar 同目录的 application.yml 覆盖
+  # 生产 ESB 地址与凭据（明文内置）
   base-url: http://10.1.1.10:860
-  appid: ""
-  appsecret: ""
+  appid: "chiesb8ef98f7f5992c9b3"
+  appsecret: "380E5FD9584FC7BFE59989B25C493B43"
   # 功能编号：按 2026-12-21 最新接口文档改为 MaterialData（原 Mat01）
   progid: MaterialData
   language: zh-CHS

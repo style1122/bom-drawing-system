@@ -18,7 +18,7 @@
 
 - 后端只提供 `/api/**` 接口；前端页面与静态资源由 nginx 直接返回。
 - 后端注册为 Windows 服务（WinSW），开机自启、崩溃自动重启。
-- 密钥放在 jar 同目录的**明文 `application.yml`**（已 gitignore，不进版本库），无需环境变量注入；改配置重启服务即生效。
+- 全部配置（含密钥）**明文写进源码 `application.yml` 并打包进 jar**，部署只需一个 jar 文件，无需环境变量注入或外部配置文件；改配置需重新打包。
 
 ---
 
@@ -85,32 +85,30 @@ cd frontend && npm install && npm run build
 
 ---
 
-## 5. 配置（jar 同目录明文 application.yml）
+## 5. 配置（明文内置，打包进 jar）
 
-配置采用**明文配置文件**，不使用环境变量注入：部署包 = `bom-drawing-system.jar` + 同目录 `application.yml`，
-拷到任何机器改改 yml 即可运行，可读性与可移植性最好。
+配置采用**明文写进项目源码、编译打包进 jar**的方式：源码 `backend/src/main/resources/application.yml`
+打到 `BOOT-INF/classes/application.yml`，**部署只需拷贝 `bom-drawing-system.jar` 一个文件**，
+不需要环境变量注入、不需要任何外部配置文件，可读性与可移植性最好。
 
-- 源码 `backend/src/main/resources/application.yml` 编译进 jar，提供**默认明文配置**（密码/密钥留空），可入库、可读。
-- 部署时在 jar **同目录**放 `application.yml`，Spring Boot 自动优先加载外部文件，按属性覆盖 jar 内同名项，**无需重新打包**。
-- 外部 `application.yml` 含真实密钥，已在 `.gitignore` 中忽略（`deploy/windows/application.yml`），**绝不入库**。
-- 模板 `deploy/windows/application.example.yml` 不含真实密钥，可入库。
-
-**部署步骤**：把 `application.example.yml` 复制为 `application.yml`，与 jar 放同一目录，填真实值：
+已内置的生效配置：
 
 | 配置项 | 说明 | 值 |
 |--------|------|-----|
+| `server.port` | 后端端口 | `8080` |
 | `spring.datasource.druid.url` | SQL Server 连接串 | `jdbc:sqlserver://localhost:1433;databaseName=BOM_DB;encrypt=false;trustServerCertificate=true;sendStringParametersAsUnicode=true` |
 | `spring.datasource.druid.username` | 数据库账号 | `sa` |
-| `spring.datasource.druid.password` | 数据库密码 | （由 DBA 提供） |
+| `spring.datasource.druid.password` | 数据库密码 | 明文内置于源码 yml |
 | `erp.base-url` | 正航 ESB 地址 | `http://10.1.1.10:860` |
-| `erp.appid` | ERP 应用 ID | （由正航提供） |
-| `erp.appsecret` | ERP 密钥 | （由正航提供） |
+| `erp.appid` / `erp.appsecret` | ERP 凭据 | 明文内置于源码 yml |
+| `erp.progid` | 功能编号 | `MaterialData` |
+| `erp.subscribe.enabled` / `poll.enabled` | 订阅通道 | `false`（已关闭） |
 
-> `start.bat` 与 `install-service.bat` 启动/安装前会预检同目录 `application.yml` 是否存在，缺失时给出明确提示。
-> 改配置后**重启服务**即生效（服务进程启动时读取外部配置文件）。
-> 端口、连接池、progid、订阅开关等其余配置用 jar 内默认值即可；如需覆盖，在同一 yml 里加对应项。
+> 改配置：编辑 `backend/src/main/resources/application.yml` → 重新 `package` 打包 → 替换服务器上的 jar。
+> `start.bat` / `install-service.bat` 只检查 jar 与 WinSW exe 是否存在，不再做配置预检。
 >
-> ⚠️ **若外部 `application.yml` 缺失**，jar 内默认密码为空，启动会报 SQL Server 登录失败——把配置文件补齐即可，不要改源码回填密钥。
+> ⚠️ **配置文件含真实密钥且随源码入库**：`application.yml` 被 git 跟踪，提交会把数据库密码与 ERP APPSECRET
+> 写入仓库及 git 历史。若需避免，请改为外部配置或环境变量方案，并注意清理历史提交中的密钥。
 > 2026-12-21 起 ERP 生产环境切换至 10.1.1.10:860，功能编号 `progid=MaterialData`（不再是 Mat01）。
 > 订阅同步已关闭（物料只走「物料类别配置 → 按类别同步」），无需配置 ERP 订阅回调地址。
 
@@ -192,7 +190,7 @@ C:\apps\
 - **日志编码（两路不同，有意为之）**：`CONSOLE` appender 输出 **GBK**，匹配中文 Windows `cmd` 代码页 cp936——命令行窗口与 WinSW 捕获的 `bom-drawing-system.out.log` 用记事本直接打开即中文正常；`FILE` appender（`logs/bom-system.log`）保持 **UTF-8**，用 **VS Code / Notepad++ / 现代记事本**打开即正常。若希望命令行窗口也走 UTF-8，改用 `start.bat`（内置 `chcp 65001`）或 Windows Terminal，并将 `backend/src/main/resources/logback-spring.xml` 的 CONSOLE charset 改回 UTF-8 即可。
 
 ### 端口冲突
-- 若 8080 被占用：在 jar 同目录 `application.yml` 里加 `server.port: 8090`（无需重新打包），并同步修改 nginx `proxy_pass` 的端口，然后重启服务。
+- 若 8080 被占用：改源码 `application.yml` 的 `server.port: 8090` 后重新打包，并同步修改 nginx `proxy_pass` 的端口，然后重启服务。
 - nginx 80 被占用：见第 7 步。
 
 ### 常见错误
@@ -202,9 +200,9 @@ C:\apps\
 | 连接 SQL Server 报 TLS / 加密错误 | 开发用 `encrypt=false;trustServerCertificate=true`；生产启用 TLS 时改 `encrypt=true` 并配置证书/信任。 |
 | API 返回 401 | 未携带/已失效 token；登录、注册、公开分享、下载、ERP 订阅接口已放行。 |
 | API 返回 403 | 写操作需 `ADMIN`/`ENGINEER` 角色（见 RoleInterceptor 映射）。 |
-| 服务启动即退出 | 查 `bom-drawing-system.out.log`：多为 `java` 未在 PATH、或 jar 同目录缺 `application.yml`（密钥为空导致登录失败）。 |
-| SQL Server 登录失败 / 密码为空 | jar 同目录缺 `application.yml`（源码默认值密码为空）。复制 `application.example.yml` 为 `application.yml` 填真实值后重启；脚本已内置预检。 |
-| 启动报 `connect error, url ${JDBC_URL}` | 旧版本（纯 `${ENV_VAR}` 占位、未注入环境变量）的报错。当前版本已改为 jar 同目录明文配置，不应再出现；若出现说明跑的是旧 jar，请替换为最新构建产物。 |
+| 服务启动即退出 | 查 `bom-drawing-system.out.log`：多为 `java` 未在 PATH、或配置/密码不对。 |
+| SQL Server 登录失败 / 密码为空 | 配置已内置于 jar；出现此错通常是跑到了旧 jar（旧版默认密码不同）。确认替换为最新构建产物。 |
+| 启动报 `connect error, url ${JDBC_URL}` | 旧版本（纯 `${ENV_VAR}` 占位、未注入环境变量）的报错。当前版本已改为配置打包进 jar，不应再出现；若出现说明跑的是旧 jar，请替换为最新构建产物。 |
 | 前端页面白屏/刷新 404 | 确认 nginx `location /` 有 `try_files $uri $uri/ /index.html;`（SPA 路由兜底）。 |
 
 ### 升级流程
@@ -222,7 +220,7 @@ C:\apps\
   数据源/MyBatis-Plus/拦截器/上传限制/日志 全部改为 `application.yml` + Java 配置（`BomDrawingSystemApplication`、`WebMvcConfig`、`MybatisPlusConfig`）。
 - 8 个实体加 `@TableName/@TableId/@TableField` 注解；7 个 Mapper 接口继承 `BaseMapper<T>`（原有 XML Mapper 语句保留，与 BaseMapper 共用）。
 - 兼容 XML Mapper 中的物理分页/联表 SQL；MyBatis-Plus 分页拦截器为 `BaseMapper`/`QueryWrapper` 分页提供支撑。
-- 配置走 `application.yml` 明文：jar 内为默认配置（密钥留空），部署时 jar 同目录 `application.yml` 覆盖；不使用环境变量注入。
+- 配置走 `application.yml` 明文：全部配置（含密钥）直接写进源码并打包进 jar，部署只需一个 jar；不使用环境变量注入、不需要外部配置文件。
 
 ---
 
@@ -354,20 +352,20 @@ sqlcmd -S localhost -E -d BOM_DB -I -i 09_category_config_unique.sql
 > 07 脚本删除 `material.erp_have_drawing` 列——新规则以「ERP 图号 PictureNumber 非空」代表有图纸。
 > 08 脚本建类别配置表；09 脚本给 `category_id` 加唯一索引并清理历史重复行。
 
-### 13.2 部署配置（jar 同目录 application.yml，无环境变量）
+### 13.2 部署配置（明文内置打包进 jar，无环境变量）
 
-复制 `deploy/windows/application.example.yml` 为 `application.yml`，与 jar 放同一目录，填真实值：
+配置已全部写入 `backend/src/main/resources/application.yml` 并打包进 jar：
 
 | 配置项 | 生产值 |
 |--------|--------|
 | `spring.datasource.druid.url` | `jdbc:sqlserver://localhost:1433;databaseName=BOM_DB;encrypt=false;trustServerCertificate=true;sendStringParametersAsUnicode=true` |
 | `spring.datasource.druid.username` | `sa` |
-| `spring.datasource.druid.password` | （DBA 提供） |
+| `spring.datasource.druid.password` | 明文内置于源码 yml |
 | `erp.base-url` | `http://10.1.1.10:860` |
-| `erp.appid` | （正航提供，生产新值） |
-| `erp.appsecret` | （正航提供，生产新值） |
+| `erp.appid` / `erp.appsecret` | 明文内置于源码 yml（生产新值） |
+| `erp.progid` | `MaterialData` |
 
-> `application.yml` 已被 gitignore，不进版本库；改配置后重启服务生效，无需重新打包。详见第 5 节。
+> 部署只需拷贝 jar 一个文件，无需环境变量注入或外部配置文件；改配置需改源码 yml 并重新打包。详见第 5 节。
 
 ### 13.3 物料同步规则（重要：订阅通道已关闭）
 
@@ -384,7 +382,7 @@ sqlcmd -S localhost -E -d BOM_DB -I -i 09_category_config_unique.sql
 
 ### 13.4 验证清单
 
-1. jar 同目录存在 `application.yml`（真实密钥已填），启动日志无数据源/登录失败。
+1. 替换为最新构建 jar（配置已内置），启动日志无数据源/登录失败；无需任何环境变量或外部 yml。
 2. 启动日志**不再**出现 `ERP 认证成功` / `订阅同步` 相关轮询日志（订阅已关闭）；`GET /api/erp/subscribe/status` 返回 `enabled=false`。
 3. `material` 表抽样：`drawing_no`（图号）、`material_category_name` 有 ERP 同步值。
 4. 上传图纸文件名按图号能匹配到物料（验证 PictureNumber → drawing_no 生效）。
