@@ -52,6 +52,7 @@
       @current-change="handleCurrentChange"
     >
       <el-table-column type="index" label="序号" width="55" align="center" :index="indexMethod" />
+      <el-table-column prop="materialCategory" label="类别编码" min-width="110" show-overflow-tooltip />
       <el-table-column prop="materialCode" label="物料编码" min-width="120" show-overflow-tooltip />
       <el-table-column prop="materialName" label="物料名称" min-width="150" show-overflow-tooltip />
       <el-table-column prop="specification" label="物料规格" min-width="160" show-overflow-tooltip />
