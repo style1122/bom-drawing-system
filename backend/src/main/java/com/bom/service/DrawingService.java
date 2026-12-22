@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import javax.annotation.PreDestroy;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -28,6 +29,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -44,6 +50,24 @@ public class DrawingService {
 
     /** ZIP最大解压条目数，防止ZIP炸弹 */
     private static final int MAX_ZIP_ENTRIES = 500;
+
+    private static final AtomicInteger WRITEBACK_THREAD_SEQ = new AtomicInteger();
+
+    /**
+     * ERP 图号回写专用线程池：与 Tomcat 业务线程隔离。
+     * 上传请求只提交任务、不等待远程 ERP update.do，避免「N 个匹配物料 = N 次串行远程调用」
+     * 把上传耗时线性拉长甚至拖到前端超时。队列满时丢弃并告警（绝不用 CallerRunsPolicy，
+     * 否则会退回业务线程执行、重新阻塞上传）。
+     */
+    private final ExecutorService writebackExecutor = new ThreadPoolExecutor(
+            2, 2, 60L, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(200),
+            r -> {
+                Thread t = new Thread(r, "erp-picture-writeback-" + WRITEBACK_THREAD_SEQ.incrementAndGet());
+                t.setDaemon(true);
+                return t;
+            },
+            (r, executor) -> logger.warn("ERP图号回写队列已满，丢弃本次回写任务；可用「回写图号到ERP」按钮补录"));
 
     @Autowired
     private DrawingMapper drawingMapper;
@@ -331,9 +355,10 @@ public class DrawingService {
     }
 
     /**
-     * 同步回写每个物料最新图纸的文件名到 ERP 图号字段（PictureNumber）。
+     * 同步回写每个物料最新图纸的「图号」到 ERP 图号字段（PictureNumber）。
      * <p>
-     * 取每个物料 created_at 最新的一张图纸的 drawing_name（含扩展名）；
+     * 取每个物料 created_at 最新的一张图纸的 drawing_name，再用 extractDrawingNo 提取纯图号
+     * （ERP 的 PictureNumber 只允许英文/数字/英文符号，完整文件名含中文会被拒绝）。
      * 同步执行，ERP 不可达时记录失败并继续下一个物料，失败信息返回给调用方提示用户。
      * 上传本身已落库，回写失败不回滚上传。
      *
@@ -365,18 +390,21 @@ public class DrawingService {
                 List<Drawing> drawings = drawingMapper.findByMaterialId(materialId);
                 String latestName = (drawings == null || drawings.isEmpty())
                         ? null : drawings.get(0).getDrawingName();
+                // ERP 的 PictureNumber 只允许英文/数字/英文符号；与上传匹配同源，
+                // 取文件名第一个空格前的纯图号（如 ED3.2-1530-10002），不回写含中文的完整文件名。
+                String pictureNumber = extractDrawingNo(latestName);
                 d.put("materialCode", material.getMaterialCode());
                 d.put("materialName", material.getMaterialName());
-                d.put("pictureNumber", latestName);
-                if (latestName == null || latestName.isEmpty()) {
+                d.put("pictureNumber", pictureNumber);
+                if (pictureNumber == null || pictureNumber.isEmpty()) {
                     skipped++;
                     d.put("ok", false);
-                    d.put("error", "该物料无图纸文件");
+                    d.put("error", "该物料无图纸文件或无法提取图号");
                     details.add(d);
                     continue;
                 }
                 try {
-                    erpMaterialSyncService.syncPictureNumber(material.getMaterialCode(), latestName);
+                    erpMaterialSyncService.syncPictureNumber(material.getMaterialCode(), pictureNumber);
                     success++;
                     d.put("ok", true);
                 } catch (Exception e) {
@@ -384,7 +412,7 @@ public class DrawingService {
                     d.put("ok", false);
                     d.put("error", e.getMessage());
                     logger.error("ERP图号回写失败: materialCode={}, pictureNumber={}",
-                            material.getMaterialCode(), latestName, e);
+                            material.getMaterialCode(), pictureNumber, e);
                 }
                 details.add(d);
             }
@@ -399,11 +427,58 @@ public class DrawingService {
     }
 
     /**
+     * 异步提交 ERP 图号回写：上传请求立即返回，实际 update.do 调用在独立线程池执行。
+     * 结果只写日志，不进入上传响应；回写失败不回滚上传，可用手动「回写图号到ERP」补录。
+     *
+     * @param materialIds 本次上传涉及的物料ID集合（内部做快照去重）
+     */
+    public void writebackPictureNumberAsync(Set<Long> materialIds) {
+        if (materialIds == null || materialIds.isEmpty()) {
+            return;
+        }
+        final Set<Long> ids = new HashSet<>(materialIds);
+        try {
+            writebackExecutor.submit(() -> {
+                try {
+                    Map<String, Object> result = writebackPictureNumber(ids);
+                    logger.info("ERP图号回写(异步)完成：物料{}个，成功{}，失败{}，跳过{}",
+                            ids.size(), result.get("success"), result.get("failed"), result.get("skipped"));
+                    Object detailsObj = result.get("details");
+                    if (detailsObj instanceof List) {
+                        for (Object item : (List<?>) detailsObj) {
+                            if (item instanceof Map) {
+                                Map<?, ?> d = (Map<?, ?>) item;
+                                if (Boolean.FALSE.equals(d.get("ok"))) {
+                                    logger.warn("ERP图号回写(异步)失败明细：materialCode={}, error={}",
+                                            d.get("materialCode"), d.get("error"));
+                                }
+                            }
+                        }
+                    }
+                } catch (Exception e) {
+                    logger.error("ERP图号回写(异步)任务异常", e);
+                }
+            });
+            logger.info("ERP图号回写已提交后台执行：物料 {} 个", ids.size());
+        } catch (Exception e) {
+            // 提交失败绝不影响上传结果
+            logger.warn("ERP图号回写提交失败（不影响上传）：{}", e.getMessage());
+        }
+    }
+
+    @PreDestroy
+    public void shutdownWritebackExecutor() {
+        writebackExecutor.shutdown();
+    }
+
+    /**
      * 从文件名中提取图号。
      * 规则：去掉扩展名后，取第一个空格前的部分。
      * 例如："ED2.1-1325-10001-25 框架床身(内置机箱）25轨.pdf" → "ED2.1-1325-10001-25"
+     * <p>
+     * public static：ERP 图号回写也复用此方法，保证「上传匹配」与「回写 ERP」口径同源。
      */
-    private String extractDrawingNo(String fileName) {
+    public static String extractDrawingNo(String fileName) {
         if (fileName == null || fileName.isEmpty()) {
             return null;
         }

@@ -54,27 +54,18 @@ public class DrawingController {
                 materialIds.add(d.getMaterialId());
             }
         }
-        Map<String, Object> erpWriteback = drawingService.writebackPictureNumber(materialIds);
-        msg += buildWritebackMsg(erpWriteback);
+        // ERP 图号回写异步提交：上传请求不等远程 ERP
+        // （此前 N 个匹配物料 = N 次串行 update.do，会把上传耗时线性拉长直至前端超时）
+        drawingService.writebackPictureNumberAsync(materialIds);
+        Map<String, Object> erpWriteback = new java.util.LinkedHashMap<>();
+        erpWriteback.put("async", true);
+        erpWriteback.put("submitted", materialIds.size());
 
-        // 返回结构：{drawings:[...], erpWriteback:{...}}
+        // 返回结构：{drawings:[...], erpWriteback:{async,submitted}}
         Map<String, Object> data = new java.util.LinkedHashMap<>();
         data.put("drawings", drawings);
         data.put("erpWriteback", erpWriteback);
         return Result.success(msg, data);
-    }
-
-    /** 根据 ERP 图号回写结果拼接提示文案（仅失败时追加） */
-    private String buildWritebackMsg(Map<String, Object> erpWriteback) {
-        int failed = erpWriteback.get("failed") instanceof Number ? ((Number) erpWriteback.get("failed")).intValue() : 0;
-        int success = erpWriteback.get("success") instanceof Number ? ((Number) erpWriteback.get("success")).intValue() : 0;
-        if (failed > 0) {
-            return String.format("；ERP图号回写成功 %d 个，失败 %d 个（请检查ERP连接或凭据）", success, failed);
-        }
-        if (success > 0) {
-            return String.format("；ERP图号回写成功 %d 个", success);
-        }
-        return "";
     }
 
     /**
@@ -110,12 +101,15 @@ public class DrawingController {
                 }
             }
         }
-        Map<String, Object> erpWriteback = drawingService.writebackPictureNumber(materialIds);
+        // 异步提交，上传响应只带提交状态，实际回写结果写后端日志
+        drawingService.writebackPictureNumberAsync(materialIds);
+        Map<String, Object> erpWriteback = new java.util.LinkedHashMap<>();
+        erpWriteback.put("async", true);
+        erpWriteback.put("submitted", materialIds.size());
         result.put("erpWriteback", erpWriteback);
 
         String msg = String.format("上传完成：共%d个文件，成功匹配%d个，未匹配%d个",
                 files.length, matched, unmatched + skipped);
-        msg += buildWritebackMsg(erpWriteback);
         return Result.success(msg, result);
     }
 

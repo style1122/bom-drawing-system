@@ -114,8 +114,8 @@ public class ErpMaterialController {
     }
 
     /**
-     * 手动回写指定物料的最新图纸文件名到 ERP 图号（PictureNumber）。
-     * 取该物料 created_at 最新的一张图纸的 drawing_name（含扩展名）。
+     * 手动回写指定物料的最新图纸「图号」到 ERP 图号（PictureNumber）。
+     * 取该物料 created_at 最新的一张图纸的 drawing_name，提取第一个空格前的纯图号。
      * 请求体：{"materialCode": "100400009193"}
      * 路径保留 /sync-drawing-flag 以兼容既有前端调用。
      */

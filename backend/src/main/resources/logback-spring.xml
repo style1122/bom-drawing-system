@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <configuration>
-    <!-- 控制台输出：编码设为 GBK，匹配中文 Windows cmd 默认代码页 cp936，命令行窗口 / WinSW .out.log 直接显示中文 -->
-    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
-        <encoder>
-            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</pattern>
-            <charset>GBK</charset>
-        </encoder>
-    </appender>
+    <!-- =========================================================================
+         不要配置 CONSOLE(ConsoleAppender)。
+         Windows 控制台在「快速编辑/标记」状态、或 stdout 管道缓冲区满且无读取端时，
+         对 System.out 的写入会无限期阻塞；logback 的 OutputStreamAppender 用一把
+         ReentrantLock 串行化写日志，一旦某个线程卡在这次 write 上，其余所有打日志的
+         Tomcat 业务线程都会排队等这把锁，最终工作线程池耗尽、所有请求(含上传)无响应。
+         2026-12-22 实测：21 个 http-nio 线程全部 WAITING 在 writeBytes，日志停更。
+         业务日志一律写 FILE；需要控制台输出时由启动脚本自行重定向到文件。
+         ========================================================================= -->
 
     <!-- 文件输出 -->
     <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
@@ -21,9 +23,8 @@
         </encoder>
     </appender>
 
-    <!-- 根日志级别 -->
+    <!-- 根日志级别：仅文件输出，避免控制台阻塞拖垮业务线程 -->
     <root level="INFO">
-        <appender-ref ref="CONSOLE"/>
         <appender-ref ref="FILE"/>
     </root>
 

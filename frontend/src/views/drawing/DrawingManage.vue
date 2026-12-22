@@ -196,7 +196,7 @@
       <el-alert
         v-if="erpWritebackSummary"
         :title="erpWritebackSummary"
-        :type="erpWritebackFailed > 0 ? 'error' : 'success'"
+        type="info"
         show-icon
         :closable="false"
         style="margin-bottom: 12px"
@@ -312,7 +312,6 @@ const uploadResultVisible = ref(false)
 const uploadResultData = ref({})
 const uploadResultSummary = ref('')
 const erpWritebackSummary = ref('')
-const erpWritebackFailed = ref(0)
 
 // 预览
 const previewVisible = ref(false)
@@ -568,8 +567,8 @@ async function handleUploadSubmit() {
   try {
     // 汇总统计
     const agg = { total: 0, matched: 0, unmatched: 0, skipped: 0, details: [], drawings: [] }
-    // ERP 图号回写汇总（跨批次累加）
-    const wb = { success: 0, failed: 0, skipped: 0, details: [] }
+    // ERP 图号回写已异步提交，只汇总后台涉及的物料数（跨批次累加）
+    let wbSubmitted = 0
     for (let i = 0; i < batches.length; i++) {
       const fd = new FormData()
       for (const file of batches[i]) {
@@ -584,26 +583,18 @@ async function handleUploadSubmit() {
       agg.skipped += d.skipped || 0
       agg.details = agg.details.concat(d.details || [])
       agg.drawings = agg.drawings.concat(d.drawings || [])
-      // 累加 ERP 图号回写结果
+      // 累加后台提交的 ERP 图号回写物料数
       const w = d.erpWriteback || {}
-      wb.success += w.success || 0
-      wb.failed += w.failed || 0
-      wb.skipped += w.skipped || 0
-      wb.details = wb.details.concat(w.details || [])
+      wbSubmitted += w.submitted || 0
     }
 
     // 显示上传结果
     uploadResultData.value = agg
     uploadResultSummary.value = `上传完成：共 ${agg.total} 个文件，成功匹配 ${agg.matched} 个，未匹配 ${agg.unmatched} 个，跳过 ${agg.skipped} 个（分 ${batches.length} 批）`
-    // ERP 图号回写提示（有回写动作才显示）
-    erpWritebackFailed.value = wb.failed
-    if (wb.success + wb.failed + wb.skipped > 0) {
-      erpWritebackSummary.value = wb.failed > 0
-        ? `ERP图号回写：成功 ${wb.success} 个，失败 ${wb.failed} 个，跳过 ${wb.skipped} 个（请检查ERP连接或凭据）`
-        : `ERP图号回写成功 ${wb.success} 个${wb.skipped > 0 ? `，跳过 ${wb.skipped} 个` : ''}`
-    } else {
-      erpWritebackSummary.value = ''
-    }
+    // ERP 图号回写已异步提交，结果不再随上传响应返回（见后端日志 / 手动兜底按钮）
+    erpWritebackSummary.value = wbSubmitted > 0
+      ? `ERP 图号回写已在后台执行（涉及 ${wbSubmitted} 个物料），结果见后端日志；失败可用「回写图号到ERP」按钮补录`
+      : ''
     uploadResultVisible.value = true
 
     // 关闭上传弹窗

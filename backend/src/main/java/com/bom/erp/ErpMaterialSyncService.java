@@ -4,6 +4,7 @@ import com.bom.entity.Material;
 import com.bom.exception.BusinessException;
 import com.bom.mapper.DrawingMapper;
 import com.bom.mapper.MaterialMapper;
+import com.bom.service.DrawingService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -203,11 +204,11 @@ public class ErpMaterialSyncService {
     }
 
     /**
-     * 回写物料的最新图纸文件名到 ERP 图号字段（PictureNumber）。
+     * 回写物料的图号到 ERP 图号字段（PictureNumber）。
      * 同步执行：ERP 不可达/回写失败时抛出异常，由调用方收集并提示用户。
      *
      * @param materialCode  物料代码（ERP MaterialId）
-     * @param pictureNumber 最新图纸文件名（含扩展名）
+     * @param pictureNumber 图号（纯英文/数字/英文符号，ERP 字段不接受中文）
      */
     public void syncPictureNumber(String materialCode, String pictureNumber) {
         if (materialCode == null || materialCode.trim().isEmpty()) {
@@ -218,8 +219,9 @@ public class ErpMaterialSyncService {
     }
 
     /**
-     * 手动回写指定物料的最新图纸文件名到 ERP 图号（PictureNumber）。
-     * 取该物料 created_at 最新的一张图纸的 drawing_name（含扩展名）。
+     * 手动回写指定物料的最新图纸「图号」到 ERP 图号（PictureNumber）。
+     * 取该物料 created_at 最新的一张图纸的 drawing_name，提取第一个空格前的纯图号
+     * （与自动回写、上传匹配规则同源；ERP 图号字段不接受中文）。
      *
      * @param materialCode 物料代码
      * @return 回写结果信息
@@ -235,13 +237,17 @@ public class ErpMaterialSyncService {
         if (latestName == null || latestName.isEmpty()) {
             throw new BusinessException("该物料暂无图纸文件，无法回写图号");
         }
-        syncPictureNumber(materialCode, latestName);
+        String pictureNumber = DrawingService.extractDrawingNo(latestName);
+        if (pictureNumber == null || pictureNumber.isEmpty()) {
+            throw new BusinessException("该物料最新图纸文件名无法提取图号，无法回写");
+        }
+        syncPictureNumber(materialCode, pictureNumber);
 
         Map<String, Object> result = new java.util.LinkedHashMap<>();
         result.put("materialCode", materialCode);
         result.put("materialName", material.getMaterialName());
-        result.put("pictureNumber", latestName);
-        result.put("message", String.format("ERP图号回写成功：%s -> %s", materialCode, latestName));
+        result.put("pictureNumber", pictureNumber);
+        result.put("message", String.format("ERP图号回写成功：%s -> %s", materialCode, pictureNumber));
         return result;
     }
 
